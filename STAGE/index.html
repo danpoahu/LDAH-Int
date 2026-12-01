@@ -6330,7 +6330,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.45-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.46-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -9291,7 +9291,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
             <label>Screened from<input type="date" id="asqFrom" onchange="asqRender()"></label>
             <label>Screened to<input type="date" id="asqTo" onchange="asqRender()"></label>
             <label>Screening<select id="asqSource" onchange="asqRender()">
-              <option value="">All</option><option value="school-paper">School consent forms</option><option value="lions-screening">Lions vision</option></select></label>
+              <option value="">All</option><option value="school-paper">School consent forms</option><option value="lions-screening">Lions vision</option><option value="outreach-kiosk">Screening events (ASQ)</option><option value="online-srp">Online consent</option></select></label>
             <label>School<select id="asqSchool" onchange="asqRender()"><option value="">All schools</option></select></label>
             <label>Entered by<select id="asqStaff" onchange="asqRender()"><option value="">Anyone</option></select></label>
             <label>ASQ status<select id="asqStatus" onchange="asqRender()">
@@ -37742,6 +37742,7 @@ function _cmsNormalizeSpecialConfig(raw) {
   var base = _cmsDefaultSpecialConfig();
   if (!raw || typeof raw !== 'object') return base;
   base.screening = raw.screening === true;
+  base.asq = raw.screening === true && raw.asq === true;
   var rf = raw.fields || {};
   _CMS_SPECIAL_FIELD_KEYS.forEach(function(k) {
     if (rf[k] && typeof rf[k] === 'object') {
@@ -37780,6 +37781,15 @@ function cmsRenderSpecialBuilder() {
   }
 
   var html = '';
+  /* ASQ for this screening (v156.46-STAGE, Daniel 2026-11-30): one-off screening
+     events get ASQ only when whoever sets them up ticks this. The public form
+     then shows an ASQ consent box; children whose family ticks it go on the
+     ASQ report and into Dustin's ASQ tasks automatically. */
+  if (screeningOn) {
+    html += '<div style="display:flex;align-items:center;gap:0.75rem;padding:0.75rem;background:#FDF2F8;border-radius:8px;border:1px solid #FBCFE8;margin-bottom:1rem;">' +
+      '<input type="checkbox" id="cmsSpecialAsq" ' + (_cmsSpecialConfig.asq === true ? 'checked' : '') + ' onchange="cmsSpecialToggleAsq()" style="width:18px;height:18px;cursor:pointer;flex-shrink:0;">' +
+      '<label for="cmsSpecialAsq" style="margin:0;cursor:pointer;font-weight:500;"><b>ASQ</b> for this screening: the form asks families for ASQ consent, and children whose family says yes go to Dustin to enter in ASQ Online.</label></div>';
+  }
   _CMS_SPECIAL_GENERAL.forEach(function(m) {
     if (m.key === 'address' && screeningOn) return; // folded into screening consent
     html += rowHtml(m, false);
@@ -37797,6 +37807,12 @@ window.cmsSpecialToggleField = function(key) {
   f[key].on = !f[key].on;
   if (key === 'childName' && f.childName.on) f.nativeHawaiian.on = true;
   cmsRenderSpecialBuilder();
+};
+
+window.cmsSpecialToggleAsq = function() {
+  if (!_cmsSpecialConfig) _cmsSpecialConfig = _cmsDefaultSpecialConfig();
+  var b = document.getElementById('cmsSpecialAsq');
+  _cmsSpecialConfig.asq = !!(b && b.checked);
 };
 
 window.cmsSpecialSetReq = function(key, req) {
@@ -37822,7 +37838,7 @@ function _cmsBuildSpecialConfigForSave() {
   if (f.childName.on) f.nativeHawaiian.on = true; // enforce the gate one last time
   var screeningOn = document.getElementById('cmsSpecialScreening').checked === true;
   if (screeningOn) f.address.on = false; // address folds into screening consent — never persist a stale toggle
-  var out = { screening: screeningOn, fields: {} };
+  var out = { screening: screeningOn, asq: screeningOn && c.asq === true, fields: {} };
   _CMS_SPECIAL_FIELD_KEYS.forEach(function(k) {
     out.fields[k] = { on: !!f[k].on, required: !!f[k].required };
   });
@@ -75669,7 +75685,15 @@ window.cmsExportCaseManagementCsv = function () {
    contact itself is never written. Audience: superAdmin, admin, dailyUser. */
 var _asqRows = [], _asqToday = '', _asqCol = { key: 'status', dir: 'asc' };
 var _ASQ_FIRST_DIR = { child: 'asc', family: 'asc', school: 'asc', screened: 'asc', status: 'asc', entered: 'desc' };
-var _ASQ_SOURCES = { 'school-paper': 'School', 'lions-screening': 'Lions vision' };
+var _ASQ_SOURCES = { 'school-paper': 'School', 'lions-screening': 'Lions vision', 'online-srp': 'Online consent', 'outreach-kiosk': 'Screening event' };
+/* Which screenings belong on the report (v156.46-STAGE, Daniel 2026-11-30): Lions,
+   school consent forms, the online SRP consent (its required box lists the ASQ),
+   and any screening where the family ticked the ASQ box at an event set up with
+   ASQ. Plain walk-up kiosk / office screenings stay off. Same rule as the
+   server's _asqSyncable, so every row here can get a task for Dustin. */
+function _asqIncluded(e) {
+  return !!(e && e.id && (e.source === 'school-paper' || e.source === 'lions-screening' || e.source === 'online-srp' || e.asqConsent === true));
+}
 /* A school's short name for pills and cards: "Central Union Church Preschool" -> "Central Union". */
 function _asqShortSchool(s) {
   var t = String(s || '').replace(/\b(Baptist|Church|Preschool|Pre-School|School|Elementary|Academy)\b/gi, '').replace(/\s+/g, ' ').trim();
@@ -75703,10 +75727,10 @@ function _asqShape(contacts, recs, today, visible) {
     if (visible && !visible(c)) return;
     if (c.partnerIsland) return;
     (Array.isArray(c.screenings) ? c.screenings : []).forEach(function (e) {
-      if (!e || !_ASQ_SOURCES[e.source] || !e.id) return;
+      if (!_asqIncluded(e)) return;
       var ch = e.child || {}, p = e.parent || {};
       var key = c.id + '__' + e.id, rec = recs[key] || {};
-      var bd = ch.birthdate || '';
+      var bd = ch.birthdate || ch.birthday || '';   /* consent forms save child.birthday */
       var months = _asqMonths(bd, today);
       var grade = String(e.grade || ch.gradeLevel || '').trim();
       var gnum = parseInt(grade, 10);
@@ -75731,10 +75755,11 @@ function _asqShape(contacts, recs, today, visible) {
         })[0] || {}).ethnicity || '').trim(),
         birthdate: bd, months: months, grade: grade,
         over: (months !== null && months > _ASQ_MAX_MONTHS) || (months === null && gnum >= 1),
-        school: String(e.school || e.location || ch.school || '').trim(),
+        school: String(e.school || e.location || ch.school || e.eventTitle || '').trim(),
         classroom: String(e.classroom || e.room || '').trim(),
         source: e.source,
-        srcLabel: e.source === 'school-paper' ? (_asqShortSchool(e.school || e.location || ch.school) || 'School') : _ASQ_SOURCES[e.source],
+        srcLabel: e.source === 'lions-screening' ? _ASQ_SOURCES[e.source]
+          : (_asqShortSchool(e.school || e.location || ch.school || e.eventTitle) || _ASQ_SOURCES[e.source] || 'Screening'),
         sendAnyway: rec.sendAnyway === true, sendAnywayBy: rec.sendAnywayBy || '',
         screened: screened,
         outcome: e.outcome || '',
@@ -76234,7 +76259,7 @@ window.asqRender = function () {
       (r.over ? '<div style="margin-top:3px;">' + _carPill('Over ASQ age', '#FEE2E2', '#991B1B') + '</div>' : '') +
       (r.over && r.sendAnyway ? '<div class="cmr-sub" style="margin-top:2px;">Sent anyway' + (r.sendAnywayBy ? ' by ' + rsEscape(r.sendAnywayBy) : '') +
         (r.status === 'todo' ? ' &middot; <button type="button" class="asq-link" onclick="event.stopPropagation();asqSendAnyway(' + _jsArg(r.key) + ',false,this)">Hold back</button>' : '') + '</div>' : '');
-    var scr = _carPill(rsEscape(r.srcLabel), r.source === 'school-paper' ? '#E0F2FE' : '#EDE9FE', r.source === 'school-paper' ? '#075985' : '#5B21B6') +
+    var scr = _carPill(rsEscape(r.srcLabel), r.source !== 'lions-screening' ? '#E0F2FE' : '#EDE9FE', r.source !== 'lions-screening' ? '#075985' : '#5B21B6') +
       ' <span class="cmr-sub">' + (_cmrFmt(r.screened) || '') + '</span>' +
       (r.forms.length ? '<div style="margin-top:4px;"><button type="button" class="cmr-mini" style="background:#0891B2;" onclick="event.stopPropagation();ctScViewConsent(' + _jsArg(r.contactId) + ',' + r.forms[0].idx + ')">View form</button></div>' : '');
     h += '<tr class="r' + (r.status === 'notNeeded' ? ' closed' : '') + '">' +
@@ -76297,9 +76322,10 @@ function _asqRenderStrip() {
   };
   /* One card per school for the school consent forms, one for Lions (2026-10-14). */
   var h = '', schools = [];
-  all.forEach(function (r) { if (r.source === 'school-paper' && r.school && schools.indexOf(r.school) < 0) schools.push(r.school); });
+  /* v156.46-STAGE: screening events and online consents get a card per event too. */
+  all.forEach(function (r) { if (r.source !== 'lions-screening' && r.school && schools.indexOf(r.school) < 0) schools.push(r.school); });
   schools.sort().forEach(function (sc) {
-    h += card(_asqShortSchool(sc), all.filter(function (r) { return r.source === 'school-paper' && r.school === sc; }), schCur === sc,
+    h += card(_asqShortSchool(sc), all.filter(function (r) { return r.source !== 'lions-screening' && r.school === sc; }), schCur === sc,
       'asqPickSchool(' + _jsArg(sc) + ')', 'children');
   });
   h += card(_ASQ_SOURCES['lions-screening'], all.filter(function (r) { return r.source === 'lions-screening'; }), srcCur === 'lions-screening',
