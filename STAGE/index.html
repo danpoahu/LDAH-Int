@@ -6330,7 +6330,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.50-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.51-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -7681,6 +7681,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
                 var byFamily={};
                 snap.forEach(function(doc){
                   var d=doc.data()||{}; d._id=doc.id;
+                  if(window._ixIsArchived(d)) return;   // (v156.51-STAGE)
                   if(!window._isCaseAdvocacyIx(d)) return;
                   // Unassigned case management lives in one "Assign N" task + the report (v152.57).
                   if(d.serviceLevel==='management'&&d.needsAdvocateAssignment===true) return;
@@ -7798,7 +7799,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
                   Promise.all(chunks.map(function(c){ return db.collection('contacts').where(firebase.firestore.FieldPath.documentId(),'in',c).get(); })
                     .concat(chunks.map(function(c){ return db.collection('interactions').where('contactId','in',c).get().then(function(sn){
                       var _ts=function(v){ return v&&v.toDate?v.toDate():(v&&v.seconds?new Date(v.seconds*1000):null); };
-                      sn.forEach(function(doc){ var x=doc.data()||{}; if(x.workflowStep!=='caseAdvocacy') return;
+                      sn.forEach(function(doc){ var x=doc.data()||{}; if(window._ixIsArchived(x)) return; if(x.workflowStep!=='caseAdvocacy') return;
                         var t=_ts(x.createdAt), cur=_first[x.contactId];
                         if(!cur||(t&&cur.c&&t<cur.c)) _first[x.contactId]={c:t,s:_ts(x.caseAdvocacyStartedAt)||t}; });
                       return null; }); }))).then(function(snaps){
@@ -7865,6 +7866,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
                       var _cs=await db.collection('interactions').where('contactId','==',_cd.contactId).get();
                       var _hit=false;
                       _cs.forEach(function(x){ var v=x.data()||{};
+                        if(window._ixIsArchived(v)) return;   // (v156.51-STAGE)
                         if(v.workflowStep==='screeningInitialCall'&&v.status==='Closed'){_hit=true;return;}
                         if(v.workflowStep||v.isDraft===true) return;
                         var ch=String(v.channel||''); if(ch==='System'||ch==='Internal'||ch==='Internal Chat') return;
@@ -7937,6 +7939,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
                 snap.forEach(function(doc){
                   var d=doc.data();d._id=doc.id;
                   if(d.channel==='Internal Chat')return;
+                  if(window._ixIsArchived(d))return; // (v156.51-STAGE)
                   if(window._myDayIslandOK&&!window._myDayIslandOK(d))return; // Super Partner island chip (v151.0)
                   if(window._myDayIsAllPip&&window._myDayIsAllPip()&&!window._myDayAllPipOK(d))return; // All PIP partners: PIP-stamped or partner-owned (v151.8)
                   /* The CASE FILE lives in "My open cases" (v150.2). Listing it here
@@ -8406,7 +8409,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
             window._renderMyDayUpdates=function(rs){
               try{
                 var rows=[];
-                rs.forEach(function(doc){var d=doc.data();if(d.channel==='Internal Chat')return;if(!window._partnerScopeOK(d))return;if(window._myDayIslandOK&&!window._myDayIslandOK(d))return;rows.push(d);});
+                rs.forEach(function(doc){var d=doc.data();if(d.channel==='Internal Chat')return;if(window._ixIsArchived(d))return;/* (v156.51-STAGE) */if(!window._partnerScopeOK(d))return;if(window._myDayIslandOK&&!window._myDayIslandOK(d))return;rows.push(d);});
                 rows=rows.slice(0,10);
                 if(!rows.length){empty('myDayUpdates','No recent activity.');}
                 else{
@@ -10076,6 +10079,12 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
               <option value="Closed">Closed</option>
               <option value="Needs admin review">Needs review</option>
             </select>
+          </div>
+          <!-- Admins only (v156.51-STAGE): archived interactions are hidden unless ticked, and never counted. -->
+          <div id="ixShowArchivedWrap" style="display:none;align-self:flex-end;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;margin:0 0 8px;" title="Also list archived interactions, marked Archived. They are never counted.">
+              <input type="checkbox" id="ixShowArchived" onchange="loadInteractions()" style="width:16px;height:16px;cursor:pointer;"> Show archived
+            </label>
           </div>
           <div>
             <label>Channel</label>
@@ -19849,6 +19858,13 @@ var _photoPendingByIsland = {};
     if (!x) return false;
     return x.caseAdvocacy === true || !!x.caseAdvocateUid || x.interactionType === 'Case Advocacy';
   };
+  /* Archive (v156.51-STAGE). An archived interaction stays on file but is left
+     out of every count, list and report. It is its own status ('Archived'),
+     never 'Closed', so the close-step Cloud Function does not fire. */
+  window._ixIsArchived = function(d) { return !!d && d.status === 'Archived'; };
+  /* One-off events archived out of the counts (v156.51-STAGE). Separate from the
+     `archived` field, which on a one-off only means "in the past". */
+  window._evCounted = function(v) { return !!v && !v.duplicateOf && v.excludedFromCounts !== true; };
 
   var _ctCaseInfo = {};
   async function _getAdvocacyContactIds() {
@@ -19864,6 +19880,7 @@ var _photoPendingByIsland = {};
       var by = new Map();
       snap.forEach(function(doc) {
         var d = doc.data() || {};
+        if (window._ixIsArchived(d)) return;   // (v156.51-STAGE)
         if (!window._isCaseAdvocacyIx(d)) return;
         if (!d.contactId) return;
         ids.add(d.contactId);
@@ -22216,6 +22233,7 @@ var _photoPendingByIsland = {};
         var snap = await db.collection('interactions').where('contactId', '==', c.id).get();
         var hit = false;
         snap.forEach(function(x) { var v = x.data() || {};
+          if (window._ixIsArchived(v)) return;   // (v156.51-STAGE)
           if (v.workflowStep === 'screeningInitialCall' && v.status === 'Closed') { hit = true; return; }
           if (v.workflowStep || v.isDraft === true) return;
           var ch = String(v.channel || ''); if (ch === 'System' || ch === 'Internal' || ch === 'Internal Chat') return;
@@ -23376,7 +23394,7 @@ var _photoPendingByIsland = {};
       if (contactId && cg.eventId && cg.signupId) {
         try {
           var _advSnap = await db.collection('interactions').where('contactId', '==', contactId).get();
-          var _openAdv = _advSnap.docs.some(function(x) { var a = x.data() || {}; return window._isCaseAdvocacyIx(a) && a.status === 'Open'; });
+          var _openAdv = _advSnap.docs.some(function(x) { var a = x.data() || {}; return !window._ixIsArchived(a) && window._isCaseAdvocacyIx(a) && a.status === 'Open'; });   // (v156.51-STAGE)
           if (_openAdv) {
             var _val = slot.querySelector('.val');
             var _destroyed = !!(s && s.connectGenDocumentsDestroyedAt && !s.connectGenDocuments);
@@ -24070,6 +24088,7 @@ window.openContactDetail = async function(contactId) {
         var _advCase = null;
         iSnap.forEach(function(d) {
           var x = d.data() || {};
+          if (window._ixIsArchived(x)) return;   // (v156.51-STAGE)
           if (window._isCaseAdvocacyIx(x) && x.status === 'Open') openAdv = true;
           /* The durable case file, not a work log — it is the record that
              carries serviceLevel and the one Escalate acts on. */
@@ -24752,6 +24771,7 @@ window.openContactDetail = async function(contactId) {
       var seen = {};
 
       function addResult(d) {
+        if (window._ixIsArchived(d.data())) return;   // archived: not on the timeline (v156.51-STAGE)
         if (!seen[d.id]) {
           seen[d.id] = true;
           results.push({ id: d.id, ...d.data(), _entryType: 'interaction' });
@@ -24766,10 +24786,23 @@ window.openContactDetail = async function(contactId) {
       snap1.forEach(addResult);
       snap2.forEach(addResult);
 
+      /* Signups whose one-off event was archived out of the counts are left off
+         the timeline and the materials rail (v156.51-STAGE). Only `events`
+         parents can be excluded; each is read once per card open. */
+      var _ctEvParent = {};
+      var _ctEvPaths = {};
+      signupSnap.forEach(function(d) { var pp = d.ref.path.split('/'); if (pp[0] === 'events') _ctEvPaths[pp[0] + '/' + pp[1]] = 1; });
+      await Promise.all(Object.keys(_ctEvPaths).map(function(path) {
+        return db.doc(path).get().then(function(ps) { _ctEvParent[path] = ps.exists ? (ps.data() || {}) : null; })
+          .catch(function() { _ctEvParent[path] = null; });
+      }));
+
       // Add signup entries to the merged timeline
       window._ctContactSignups = [];
       window._ctCurrentContactId = contactId;
       signupSnap.forEach(function(d) {
+        var _pp = d.ref.path.split('/'), _pk = _pp[0] + '/' + _pp[1];
+        if (_pp[0] === 'events' && _ctEvParent[_pk] && !window._evCounted(_ctEvParent[_pk])) return;   // (v156.51-STAGE)
         var sData = d.data();
         sData.id = d.id;
         sData._entryType = 'signup';
@@ -24854,6 +24887,7 @@ window.openContactDetail = async function(contactId) {
           signups.forEach(function(s) {
             if (!s._refPath) return;
             var p = s._refPath.split('/'), ev = evMap[p[0] + '/' + p[1]]; if (!ev) return;
+            if (p[0] === 'events' && !window._evCounted(ev)) return;   // (v156.51-STAGE)
             var title = ev.title || s.eventTitle || s.programTitle || 'Event';
             var isCG = (p[1] === _CG_ID) || /connect[\s\-]?gen/i.test(title);
             var isLL = /learning\s*lab/i.test(title);
@@ -26104,7 +26138,11 @@ window.openContactDetail = async function(contactId) {
       try {
         var fresh = (await db.collection('interactions').doc(interactionId).get()).data() || {};
         var box = document.getElementById('ixMatDisplay');
-        if (box) { box.textContent = window._ixMaterialsText(fresh.materialsDistributed, fresh.materialsOther) || '—'; box.parentElement.style.display = ''; }
+        if (box) { box.textContent = window._ixMaterialsText(fresh.materialsDistributed, fresh.materialsOther) || 'Not marked'; box.style.color = ''; box.style.fontWeight = ''; box.parentElement.style.display = ''; }
+        /* The card's materials baseline follows the send, so an open picker is
+           refilled and a later Save cannot undo the brochures. (v156.51-STAGE) */
+        window._ixViewMat = { md: fresh.materialsDistributed || {}, mo: Array.isArray(fresh.materialsOther) ? fresh.materialsOther : [] };
+        if (window._ixMatPrefill) window._ixMatPrefill();
       } catch (_) {}
     }
   };
@@ -26271,7 +26309,7 @@ window.openContactDetail = async function(contactId) {
       var openAdv = [];
       existSnap.forEach(function(doc) {
         var dd = doc.data() || {};
-        if (dd.workflowStep === 'caseAdvocacy' && dd.status === 'Open') {
+        if (!window._ixIsArchived(dd) && dd.workflowStep === 'caseAdvocacy' && dd.status === 'Open') {   // (v156.51-STAGE)
           openAdv.push({ id: doc.id, data: dd });
         }
       });
@@ -26693,7 +26731,7 @@ window.openContactDetail = async function(contactId) {
       box.innerHTML = '<label style="font-size:.8rem;color:var(--text-soft);">524B measures <span style="font-weight:400;">tick every one this interaction counts toward</span></label>' +
         '<div id="intM524Grid" onchange="_m524GrpSync(\'int\', this)" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:4px 14px;margin-top:6px;">' +
         window._ES_M524.filter(function(m) { return window._IX_M524.indexOf(m[0]) !== -1; }).map(function(m) {
-          return '<label style="display:flex;gap:6px;align-items:flex-start;font-size:.8rem;font-weight:500;cursor:pointer;margin:0;">' +
+          return '<label' + window._m524Tip(m[0]) + ' style="display:flex;gap:6px;align-items:flex-start;font-size:.8rem;font-weight:500;cursor:pointer;margin:0;">' +   /* hover help (v156.51-STAGE) */
             '<input type="checkbox" data-m524="' + rsEscape(m[0]) + '" onchange="_int524Count()" style="margin:2px 0 0;width:auto;">' +
             '<span><b>' + rsEscape(m[0]) + '</b> ' + rsEscape(m[1]) + '</span></label>';
         }).join('') + '</div>' + window._m524GrpHtml('int', '');
@@ -28369,6 +28407,7 @@ window.openContactDetail = async function(contactId) {
       snap.forEach(function(doc) {
         var d = doc.data();
         if (d.channel === 'Internal Chat') return;
+        if (window._ixIsArchived(d)) return;   // (v156.51-STAGE)
         if (!window._partnerScopeOK(d)) return;   // partner scoping (own island / all islands for coordinator)
         if (!window._myDayIslandOK(d)) return;    // Super Partner island chip (v151.0)
         docs.push({ id: doc.id, data: d, _ts: d.createdAt });
@@ -28450,7 +28489,7 @@ window.openContactDetail = async function(contactId) {
         var _wq = db.collection('interactions').where('createdAt', '>=', firebase.firestore.Timestamp.fromDate(_wtdStart));
         // Same partner scoping as the list (own island / all islands for a coordinator).
         var _wn = 0;
-        (await _wq.get()).forEach(function(doc) { if (!window._partnerScopeOK || window._partnerScopeOK(doc.data() || {})) _wn++; });
+        (await _wq.get()).forEach(function(doc) { if (window._ixIsArchived(doc.data())) return; /* (v156.51-STAGE) */ if (!window._partnerScopeOK || window._partnerScopeOK(doc.data() || {})) _wn++; });
         _wtdMerged = _wn + _wtdFromList;
       } catch (_we) { console.warn('WTD interactions count:', _we && _we.message); }
       var _kpiIntEl = document.getElementById('kpiInteractions');
@@ -28631,6 +28670,7 @@ window.openContactDetail = async function(contactId) {
 
       snap.forEach(function(doc) {
         var d = doc.data();
+        if (window._ixIsArchived(d)) return;   // (v156.51-STAGE)
         /* Every card is scoped for a partner, not just Closed (2026-09-04).
            Previously a partner's home screen reported LDAH's whole workload:
            Sandy was shown "14 follow-ups due, 9 overdue" when not one of them
@@ -28936,8 +28976,11 @@ window.openContactDetail = async function(contactId) {
       var canChangeStatus = isAdmin || ((isOwner || isSpScope) && !isLockedReview) || isEditMode;
 
       // Build status field — dropdown if allowed, read-only otherwise
+      /* An archived record shows its status as plain text, so the select can
+         never quietly move it off Archived. Restore is the way back. (v156.51-STAGE) */
+      var isArchivedIx = window._ixIsArchived(d);
       var statusFieldHtml;
-      if (canChangeStatus) {
+      if (canChangeStatus && !isArchivedIx) {
         var opts = ['Open', 'Closed', 'Needs admin review'];
         var optHtml = opts.map(function(o) {
           return '<option value="' + o + '"' + (o === currentStatus ? ' selected' : '') + '>' + o + '</option>';
@@ -29271,7 +29314,7 @@ window.openContactDetail = async function(contactId) {
                   '<input id="ixSummary" class="ix-edit-input" value="' + rsEscape(d.summary || '') + '" data-current="' + rsEscape(d.summary || '') + '" title="One short line that shows in the interactions list.">' +
                 '</div></div>'
               : '') +
-            (d.screening === true ? '<div class="ct-info-field"><label>Screening</label><div class="val">Yes</div></div>' : '') +
+            // Screening now shows under Also recorded (v156.51-STAGE).
             _ixLastEdit +
             // One Save for the whole card (v146.4.25). Replaces the three separate
             // per-field Save buttons; saveInteractionDetail() validates everything
@@ -29311,9 +29354,12 @@ window.openContactDetail = async function(contactId) {
           '<div class="ct-detail-section-label">📋 Details</div>' +
           // v154.15-STAGE: editors change the summary on the card above.
           (canChangeStatus ? '' : '<div class="ix-view-field"><label>SUMMARY</label><div class="val" style="white-space:pre-wrap;">' + rsEscape(d.summary || '—') + '</div></div>') +
-          // Materials distributed, read-only (v154.19-STAGE); filled in after an Aloha Packet send.
-          (function() { var t = window._ixMaterialsText(d.materialsDistributed, d.materialsOther);
-            return '<div class="ix-view-field"' + (t ? '' : ' style="display:none;"') + '><label>MATERIALS DISTRIBUTED</label><div class="val" id="ixMatDisplay" style="white-space:pre-wrap;">' + rsEscape(t) + '</div></div>'; })() +
+          /* Also recorded (v156.51-STAGE): always shown, so a missing 524B tick or
+             materials count is visible at a glance. Replaces the old hide-when-empty
+             Materials distributed field; #ixMatDisplay is kept for the Aloha Packet
+             refresh. Editors can change 524B and materials here; the card's one
+             Save writes them (saveInteractionDetail). */
+          window._ixAlsoRecordedHtml(d, canChangeStatus) +
           '<div class="ix-view-field"><label>NOTES</label><div id="ixNotesDisplay">' + notesHtml + '</div></div>' +
           '<div id="ixChangeRequestsArea"></div>';
       }
@@ -29379,7 +29425,11 @@ window.openContactDetail = async function(contactId) {
     // Screening form buttons for a screening referral case or task (v152.49), filled after the contact read.
     var _scFormCid = (d.contactId && ((d.screeningReferrals || []).length || d.source === 'lions-screening' || d.caseAdvocacySource === 'lions-screening' || d.workflowStep === 'fixFamilyEmail')) ? d.contactId : '';
     var _scFormHost = _scFormCid ? '<div id="ixScFormHost" style="margin:0 0 10px;"></div>' : '';
-    body.innerHTML = _lwBack + _memBtns + _dupBtns + _cgPrepBtns + _scFormHost + infoCard + contactSection + _arHost + detailSection;
+    /* Archive / Restore (v156.51-STAGE). Owner or admin archives; admins restore. */
+    var _ixArcHtml = isEditMode ? '' : window._ixArchiveHtml(d, docId, isAdmin, !!isOwner);
+    var _ixArcBanner = (!isEditMode && isArchivedIx) ? _ixArcHtml : '';
+    var _ixArcFoot = (!isEditMode && !isArchivedIx) ? _ixArcHtml : '';
+    body.innerHTML = _ixArcBanner + _lwBack + _memBtns + _dupBtns + _cgPrepBtns + _scFormHost + infoCard + contactSection + _arHost + detailSection + _ixArcFoot;
     if (_dupOpen && window._dupFill) window._dupFill(d.dupKeeperId, d.dupLoserId, docId);
     if (_scFormCid) db.collection('contacts').doc(_scFormCid).get().then(function(cs) {
       var host = document.getElementById('ixScFormHost'); if (!host) return;
@@ -30024,7 +30074,7 @@ window.openContactDetail = async function(contactId) {
         .where('contactId', '==', contactId).where('status', '==', 'Open').get();
       var n = 0;
       snap.forEach(function(d) {
-        if (d.id !== excludeId && window._isCaseAdvocacyIx(d.data() || {})) n++;
+        if (d.id !== excludeId && !window._ixIsArchived(d.data()) && window._isCaseAdvocacyIx(d.data() || {})) n++;   // (v156.51-STAGE)
       });
       return n;
     } catch (e) { console.warn('advocacy sibling lookup failed:', e.message); return -1; }
@@ -30046,6 +30096,7 @@ window.openContactDetail = async function(contactId) {
       snap.forEach(function(d) {
         if (d.id === closingId) return;
         var x = d.data() || {};
+        if (window._ixIsArchived(x)) return;   // (v156.51-STAGE)
         if (!window._isCaseAdvocacyIx(x)) return;
         if (x.caseAdvocateName) return;
         refs.push(d.ref);
@@ -30256,8 +30307,24 @@ window.openContactDetail = async function(contactId) {
     var mtyDirty     = !!mty && !!mty.type && mty.type !== mty.was &&
                        (_effChannel === null || window._ixIsTypedMeetingCh(_effChannel));
 
+    // 524B measures + materials on the card (v156.51-STAGE). Read only while their editor is open.
+    var m524Box      = document.getElementById('ix524Box');
+    var m524Grid     = document.getElementById('ixM524Grid');
+    var m524On       = !!(m524Box && m524Grid && m524Box.getAttribute('data-open') === '1');
+    var new524       = m524On ? Array.prototype.slice.call(m524Grid.querySelectorAll('input[data-m524]:checked')).map(function(i) { return i.getAttribute('data-m524'); }) : [];
+    var was524       = ((window._ixView524 || {}).codes || []).slice();
+    var new524Grp    = m524On ? window._ix524GrpPeek() : '';
+    var was524Grp    = String((window._ixView524 || {}).grp || '');
+    var m524Dirty    = m524On && (new524.slice().sort().join('|') !== was524.slice().sort().join('|') || new524Grp !== was524Grp);
+    var matCb        = document.getElementById('ixMaterials');
+    var matOn        = !!(matCb && matCb.checked && document.getElementById('ixMaterialsList') &&
+                          document.getElementById('ixMaterialsList').getAttribute('data-rendered') === '1');
+    var newMat       = matOn ? window._ixMatCollect() : null;
+    var _wasMat      = window._ixViewMat || { md: {}, mo: [] };
+    var matDirty     = matOn && window._ixMatKey(newMat.counts, newMat.other) !== window._ixMatKey(_wasMat.md, _wasMat.mo);
+
     if (!statusDirty && !presDirty && !ownerDirty && !advDirty && !fuDirty && !svcDirty && !mtgDirty && !mtyDirty &&
-        !chDirty && !tyDirty && !grDirty && !smDirty) {
+        !chDirty && !tyDirty && !grDirty && !smDirty && !m524Dirty && !matDirty) {
       if (msg) { msg.className = ''; msg.textContent = 'No changes.'; }
       setTimeout(function() { if (msg) msg.textContent = ''; }, 2000);
       return;
@@ -30335,6 +30402,35 @@ window.openContactDetail = async function(contactId) {
         if (smDirty) { _cUpd.summary = newSummary; _cLog.push('Summary: "' + String(data.summary || '').slice(0, 80) + '" → "' + newSummary.slice(0, 80) + '"'); }
         await db.collection('interactions').doc(_ixViewDocId).update(_cUpd);
         if (window.auditLog) window.auditLog('Edited interaction', (data.contactName || 'No contact') + ' -- ' + _cLog.join('; ') + ' [' + _ixViewDocId + ']');
+      }
+
+      /* 524B measures + materials distributed (v156.51-STAGE): one write, stamped,
+         one audit line. Clearing everything deletes the field, so the record
+         reads exactly like one that was never marked (the add form writes these
+         only when non-empty). No Cloud Function watches these fields. */
+      if (m524Dirty || matDirty) {
+        var _rUpd = {
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+          lastEditedAt: firebase.firestore.FieldValue.serverTimestamp(),
+          lastEditedBy: (window.currentUserData && window.currentUserData.displayName) || ''
+        };
+        var _rLog = [];
+        var _fvDel = firebase.firestore.FieldValue.delete();
+        if (m524Dirty) {
+          if (new524Grp) window._m524GrpRead('ix', m524Grid);   // a Super Admin's new group joins the list, as on the add form
+          _rUpd.measure524 = new524.length ? new524 : _fvDel;
+          _rUpd.measure524Group = new524Grp ? new524Grp : _fvDel;
+          _rLog.push('524B: ' + (was524.join(', ') || '(none)') + ' → ' + (new524.join(', ') || '(none)') +
+                     (new524Grp !== was524Grp ? ' (5.a group: ' + (was524Grp || '(none)') + ' → ' + (new524Grp || '(none)') + ')' : ''));
+        }
+        if (matDirty) {
+          _rUpd.materialsDistributed = Object.keys(newMat.counts).length ? newMat.counts : _fvDel;
+          _rUpd.materialsOther = newMat.other.length ? newMat.other : _fvDel;
+          _rLog.push('Materials: ' + (window._ixMaterialsText(_wasMat.md, _wasMat.mo).replace(/\n/g, ', ') || '(none)') + ' → ' +
+                     (window._ixMaterialsText(newMat.counts, newMat.other).replace(/\n/g, ', ') || '(none)'));
+        }
+        await db.collection('interactions').doc(_ixViewDocId).update(_rUpd);
+        if (window.auditLog) window.auditLog('Edited interaction', (data.contactName || 'No contact') + ' -- ' + _rLog.join('; ') + ' [' + _ixViewDocId + ']');
       }
 
       if (ownerDirty) await window._applyOwnerChange(ownerUid);
@@ -30417,6 +30513,242 @@ window.openContactDetail = async function(contactId) {
       console.error('saveInteractionDetail error:', err);
       fail('Error: ' + err.message);
     }
+  };
+
+  /* ── Archive + Also recorded on the interaction card (v156.51-STAGE) ──
+     Archive is a status of its own ('Archived'), never 'Closed':
+     onInteractionUpdatedLifecycle acts on any change TO Closed on a workflow
+     task and spawns the next task. Restore puts back statusBeforeArchive.
+     A CLOSED workflow task cannot be archived, because restoring it would be
+     a change to Closed and fire that step a second time. Every other record
+     restores safely: a non-workflow record is ignored by that function, and an
+     open task goes back to Open. */
+  window._ixArchiveHtml = function(d, docId, isAdmin, isOwner) {
+    if (window._ixIsArchived(d)) {
+      var _at = (d.archivedAt && d.archivedAt.toDate) ? d.archivedAt.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+      return '<div style="background:#F1F5F9;border:1px solid #CBD5E1;border-radius:10px;padding:12px 14px;margin-bottom:14px;color:#334155;">' +
+          '<div style="font-weight:800;font-size:.92rem;">Archived — not counted</div>' +
+          '<div style="font-size:.82rem;margin-top:4px;">By ' + rsEscape(d.archivedBy || 'unknown') + (_at ? ' on ' + _at : '') +
+            '. Reason: ' + rsEscape(d.archiveReason || '(none given)') + '</div>' +
+          '<div style="font-size:.78rem;color:#64748B;margin-top:4px;">It stays on file but is left out of every count, list and report.</div>' +
+          (isAdmin ? '<button type="button" onclick="_ixRestore(' + _jsArg(docId) + ')" style="margin-top:8px;font-size:.8rem;padding:6px 14px;background:#475569;color:#fff;border:none;border-radius:7px;cursor:pointer;font-weight:700;">Restore</button>' : '') +
+        '</div>';
+    }
+    if (!(isAdmin || isOwner)) return '';
+    if (d.workflowStep && d.status === 'Closed') {
+      return '<div style="text-align:right;font-size:.76rem;color:var(--text-soft);margin-top:12px;">A closed system task cannot be archived.</div>';
+    }
+    return '<div style="display:flex;justify-content:flex-end;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px;padding-top:10px;border-top:1px solid rgba(0,0,0,.06);">' +
+        '<span style="font-size:.76rem;color:var(--text-soft);">Archive keeps it on file but out of every count.</span>' +
+        '<button type="button" onclick="_ixArchive(' + _jsArg(docId) + ')" style="font-size:.8rem;padding:6px 14px;background:#fff;color:#475569;border:1px solid #CBD5E1;border-radius:7px;cursor:pointer;font-weight:700;">Archive</button>' +
+      '</div>';
+  };
+
+  function _ixAfterArchiveChange(docId) {
+    _dashKpiCache = null;
+    if (typeof loadInteractions === 'function') loadInteractions();
+    if (typeof updateDashKPIs === 'function') updateDashKPIs();
+    if (typeof loadDashRecentInteractions === 'function') loadDashRecentInteractions();
+    if (typeof viewInteraction === 'function' && _ixViewDocId === docId) viewInteraction(docId);
+  }
+
+  window._ixArchive = async function(docId) {
+    if (!docId) return;
+    var reason = prompt('Why are you archiving this interaction? It stays on file but is left out of every count and list.');
+    if (reason === null) return;
+    reason = String(reason).replace(/\s+/g, ' ').trim().slice(0, 500);
+    if (!reason) { alert('Type a reason to archive it.'); return; }
+    try {
+      var snap = await db.collection('interactions').doc(docId).get();
+      if (!snap.exists) { _showToast('Interaction not found.', '#DC2626'); return; }
+      var d = snap.data() || {};
+      var u = window.currentUserData || {};
+      var isAdm = (u.role === 'superAdmin' || u.role === 'admin');
+      if (!isAdm && !(d.ownerUid && d.ownerUid === u.uid)) { alert('Only the owner or an admin can archive this.'); return; }
+      if (window._ixIsArchived(d)) { _showToast('Already archived.', '#D97706'); return; }
+      if (d.workflowStep && d.status === 'Closed') { alert('A closed system task cannot be archived.'); return; }
+      await db.collection('interactions').doc(docId).update({
+        status: 'Archived',
+        statusBeforeArchive: d.status || 'Open',
+        archivedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        archivedBy: u.displayName || '',
+        archivedByUid: u.uid || '',
+        archiveReason: reason,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        lastEditedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        lastEditedBy: u.displayName || ''
+      });
+      if (window.auditLog) window.auditLog('Archived interaction', (d.contactName || 'No contact') + ' -- was ' + (d.status || 'Open') + '; reason: ' + reason + ' [' + docId + ']');
+      _showToast('Archived. It no longer counts anywhere.', '#475569');
+      _ixAfterArchiveChange(docId);
+    } catch (err) {
+      console.error('_ixArchive:', err);
+      _showToast('Could not archive: ' + err.message, '#DC2626');
+    }
+  };
+
+  window._ixRestore = async function(docId) {
+    if (!docId) return;
+    var u = window.currentUserData || {};
+    if (!(u.role === 'superAdmin' || u.role === 'admin')) { alert('Only an admin can restore an archived interaction.'); return; }
+    try {
+      var snap = await db.collection('interactions').doc(docId).get();
+      if (!snap.exists) { _showToast('Interaction not found.', '#DC2626'); return; }
+      var d = snap.data() || {};
+      if (!window._ixIsArchived(d)) { _showToast('This interaction is not archived.', '#D97706'); return; }
+      var back = String(d.statusBeforeArchive || '');
+      if (['Open', 'Closed', 'Needs admin review'].indexOf(back) === -1) back = d.workflowStep ? 'Open' : 'Closed';
+      if (back === 'Closed' && d.workflowStep) {
+        alert('This system task was closed before it was archived. Restoring it would run its close step again, so it stays archived.');
+        return;
+      }
+      if (!confirm('Restore this interaction as ' + back + '? It will count again.')) return;
+      var del = firebase.firestore.FieldValue.delete();
+      await db.collection('interactions').doc(docId).update({
+        status: back,
+        statusBeforeArchive: del, archivedAt: del, archivedBy: del, archivedByUid: del, archiveReason: del,
+        restoredFromArchiveAt: firebase.firestore.FieldValue.serverTimestamp(),
+        restoredFromArchiveBy: u.displayName || '',
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        lastEditedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        lastEditedBy: u.displayName || ''
+      });
+      if (window.auditLog) window.auditLog('Restored archived interaction', (d.contactName || 'No contact') + ' -- back to ' + back + ' (archived by ' + (d.archivedBy || 'unknown') + ': ' + (d.archiveReason || '') + ') [' + docId + ']');
+      _showToast('Restored as ' + back + '.', '#16A34A');
+      _ixAfterArchiveChange(docId);
+    } catch (err) {
+      console.error('_ixRestore:', err);
+      _showToast('Could not restore: ' + err.message, '#DC2626');
+    }
+  };
+
+  /* Also recorded block. Sets the 524B + materials baselines the Save compares against. */
+  window._ixAlsoRecordedHtml = function(d, canEdit) {
+    var miss = function(t) { return '<span style="color:#B45309;font-weight:600;">' + t + '</span>'; };
+    var codes = Array.isArray(d.measure524) ? d.measure524.map(String).filter(Boolean) : [];
+    window._ixView524 = { codes: codes.slice(), grp: String(d.measure524Group || '') };
+    window._ixViewMat = { md: d.materialsDistributed || {}, mo: Array.isArray(d.materialsOther) ? d.materialsOther : [] };
+    var names = {};
+    (window._ES_M524 || []).forEach(function(m) { names[m[0]] = m[1]; });
+    var m524Txt = codes.length
+      ? codes.map(function(c) {
+          return '<b>' + rsEscape(c) + '</b>' + (names[c] ? ' ' + rsEscape(names[c]) : '') +
+            (c === '5.a' && d.measure524Group ? ' (' + rsEscape(d.measure524Group) + ')' : '');
+        }).join('<br>')
+      : miss('Not marked');
+    var matTxt = window._ixMaterialsText(d.materialsDistributed, d.materialsOther);
+    var isAdv = !!(window._isCaseAdvocacyIx && window._isCaseAdvocacyIx(d));
+    var row = function(label, val, extra) {
+      return '<div style="display:grid;grid-template-columns:minmax(110px,160px) 1fr;gap:8px;padding:7px 0;border-top:1px solid rgba(0,0,0,.05);font-size:.85rem;">' +
+        '<div style="font-weight:700;color:var(--text-soft);font-size:.76rem;">' + label + '</div>' +
+        '<div>' + val + (extra || '') + '</div></div>';
+    };
+    var link = function(fn) { return '<a href="#" style="font-size:.76rem;margin-left:8px;" onclick="' + fn + '(event)">Change</a>'; };
+    var h = '<div class="ix-view-field" id="ixAlsoRecorded"><label>ALSO RECORDED</label><div>';
+    h += row('524B measures', '<span id="ix524Text">' + m524Txt + '</span>' + (canEdit ? link('_ix524Edit') : ''),
+             canEdit ? '<div id="ix524Box" data-open="0" style="display:none;margin-top:8px;"></div>' : '');
+    h += row('Materials distributed',
+             '<span id="ixMatDisplay" style="white-space:pre-wrap;' + (matTxt ? '' : 'color:#B45309;font-weight:600;') + '">' + (matTxt ? rsEscape(matTxt) : 'Not marked') + '</span>' +
+               (canEdit ? link('_ixMatEdit') : ''),
+             canEdit ? '<input type="checkbox" id="ixMaterials" style="display:none;">' +
+               '<div id="ixMaterialsPicker" style="display:none;margin-top:8px;"><div id="ixMaterialsList"></div></div>' : '');
+    h += row('Case advocacy', isAdv ? 'Yes' : 'No');
+    h += row('Screening', d.screening === true ? 'Yes' : 'No');
+    if (window._ixIsTypedMeetingCh && window._ixIsTypedMeetingCh(d.channel)) {
+      var mtl = window._ixMeetingTypeLabel ? window._ixMeetingTypeLabel(d.meetingType) : '';
+      h += row('Meeting type', mtl ? rsEscape(mtl) : miss('Not recorded'));
+    }
+    return h + '</div></div>';
+  };
+
+  /* 524B editor on the card: the add form's boxes (_IX_M524), plus any code
+     already saved on the record so a Save never drops it silently. */
+  window._ix524Edit = function(e) {
+    if (e) e.preventDefault();
+    var box = document.getElementById('ix524Box');
+    if (!box || !window._ES_M524) return;
+    if (box.getAttribute('data-rendered') !== '1') {
+      var saved = (window._ixView524 || {}).codes || [];
+      var list = window._ES_M524.filter(function(m) { return window._IX_M524.indexOf(m[0]) !== -1 || saved.indexOf(m[0]) !== -1; });
+      box.innerHTML = '<div style="font-size:.74rem;color:var(--text-soft);margin:0 0 5px;">Tick every one this interaction counts toward, then Save.</div>' +
+        '<div id="ixM524Grid" onchange="_m524GrpSync(\'ix\', this)" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 14px;">' +
+        list.map(function(m) {
+          return '<label' + window._m524Tip(m[0]) + ' style="display:flex;gap:6px;align-items:flex-start;font-size:.8rem;font-weight:500;cursor:pointer;margin:0;">' +
+            '<input type="checkbox" data-m524="' + rsEscape(m[0]) + '"' + (saved.indexOf(m[0]) !== -1 ? ' checked' : '') + ' style="margin:2px 0 0;width:auto;">' +
+            '<span><b>' + rsEscape(m[0]) + '</b> ' + rsEscape(m[1]) + '</span></label>';
+        }).join('') + '</div>' + window._m524GrpHtml('ix', (window._ixView524 || {}).grp || '');
+      box.setAttribute('data-rendered', '1');
+      window._m524GrpSync('ix', document.getElementById('ixM524Grid'));
+    }
+    var show = box.style.display === 'none';
+    box.style.display = show ? '' : 'none';
+    box.setAttribute('data-open', show ? '1' : '0');   // closing it again drops the change
+  };
+  /* The 5.a group as it would be saved, with no side effects. Before the list
+     has loaded, the saved name stands. */
+  window._ix524GrpPeek = function() {
+    var grid = document.getElementById('ixM524Grid');
+    var cb = grid && grid.querySelector('input[data-m524="5.a"]');
+    if (!cb || !cb.checked) return '';
+    var sel = document.getElementById('ixM524GrpSel');
+    if (!sel) return '';
+    if (sel.options.length <= 1) return String(sel.getAttribute('data-saved') || '');
+    var v = sel.value === '__other' ? String((document.getElementById('ixM524GrpOther') || {}).value || '') : sel.value;
+    return String(v || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  };
+
+  /* Materials editor on the card: the add form's table, filled from the record. */
+  window._ixMatEdit = function(e) {
+    if (e) e.preventDefault();
+    var cb = document.getElementById('ixMaterials');
+    var lst = document.getElementById('ixMaterialsList');
+    if (!cb || !lst) return;
+    cb.checked = !cb.checked;   // unticked = closed, and the change is dropped
+    var first = cb.checked && lst.getAttribute('data-rendered') !== '1';
+    window._toggleMaterialsPicker('ix');
+    if (first) window._ixMatPrefill();
+  };
+  window._ixMatPrefill = function() {
+    var lst = document.getElementById('ixMaterialsList');
+    if (!lst || lst.getAttribute('data-rendered') !== '1' || !window.LDAHFormat) return;
+    var m = window._ixViewMat || { md: {}, mo: [] };
+    Array.prototype.slice.call(lst.querySelectorAll('.intMatDistrib')).forEach(function(el) {
+      var n = parseInt((m.md || {})[LDAHFormat.materialSlug(el.getAttribute('data-label'))], 10);
+      el.value = n > 0 ? n : 0;
+    });
+    Array.prototype.slice.call(lst.querySelectorAll('tr.ixMatExtra')).forEach(function(tr) { tr.parentNode.removeChild(tr); });
+    var mo = (Array.isArray(m.mo) ? m.mo : []).filter(function(o) { return o && String(o.name || '').trim(); });
+    var nm = lst.querySelectorAll('.intMatOtherName'), ct = lst.querySelectorAll('.intMatOtherCount');
+    if (nm[0]) { nm[0].value = mo[0] ? String(mo[0].name) : ''; if (ct[0]) ct[0].value = mo[0] ? (parseInt(mo[0].count, 10) || 0) : 0; }
+    var tb = lst.querySelector('tbody');
+    for (var i = 1; i < mo.length && tb; i++) {
+      tb.insertAdjacentHTML('beforeend', '<tr class="ixMatExtra"><td><input type="text" class="intMatOtherName" value="' + rsEscape(String(mo[i].name)) + '"></td>' +
+        '<td><input type="number" min="0" class="intMatOtherCount" value="' + (parseInt(mo[i].count, 10) || 0) + '" style="width:80px;"></td></tr>');
+    }
+  };
+  /* Same shape the add form saves. A count for a material no longer on the
+     managed list has no row here, so it is carried over rather than dropped. */
+  window._ixMatCollect = function() {
+    var managed = Array.prototype.slice.call(document.querySelectorAll('#ixMaterialsList .intMatDistrib')).map(function(el) {
+      return { label: el.getAttribute('data-label'), count: el.value };
+    });
+    var nm = document.querySelectorAll('#ixMaterialsList .intMatOtherName');
+    var ct = document.querySelectorAll('#ixMaterialsList .intMatOtherCount');
+    var other = [];
+    for (var i = 0; i < nm.length; i++) other.push({ name: nm[i].value, count: ct[i] ? ct[i].value : 0 });
+    var out = LDAHFormat.collectDistribution(managed, other);
+    var shown = {};
+    managed.forEach(function(x) { shown[LDAHFormat.materialSlug(x.label)] = 1; });
+    var was = (window._ixViewMat || {}).md || {};
+    Object.keys(was).forEach(function(k) { var n = parseInt(was[k], 10); if (!shown[k] && n > 0) out.counts[k] = n; });
+    return out;
+  };
+  window._ixMatKey = function(md, mo) {
+    var a = Object.keys(md || {}).filter(function(k) { return parseInt(md[k], 10) > 0; }).sort()
+      .map(function(k) { return k + '=' + parseInt(md[k], 10); });
+    var b = (Array.isArray(mo) ? mo : []).filter(function(o) { return o && String(o.name || '').trim(); })
+      .map(function(o) { return String(o.name).trim() + '=' + (parseInt(o.count, 10) || 0); });
+    return a.join('|') + '#' + b.join('|');
   };
 
   window.closeIxView = function() {
@@ -30887,6 +31219,7 @@ window.openContactDetail = async function(contactId) {
       var out = [];
       snap.forEach(function(doc) {
         var d2 = doc.data();
+        if (window._ixIsArchived(d2)) return;   // (v156.51-STAGE)
         if (!d2.followUpDate) return; // safety
         out.push({
           id: doc.id,
@@ -31540,6 +31873,12 @@ window.openContactDetail = async function(contactId) {
     var staffFilter = _staffSel ? _staffSel.value : '';
     var statusFilter = document.getElementById('ixStatusFilter').value;
     var channelFilter = document.getElementById('ixChannelFilter').value;
+    /* Show archived (v156.51-STAGE): admins only; off by default. */
+    var _ixRole = (window.currentUserData && window.currentUserData.role) || '';
+    var _ixIsAdm = (_ixRole === 'superAdmin' || _ixRole === 'admin');
+    var _ixArchWrap = document.getElementById('ixShowArchivedWrap');
+    if (_ixArchWrap) _ixArchWrap.style.display = _ixIsAdm ? '' : 'none';
+    var _ixShowArch = _ixIsAdm && !!(document.getElementById('ixShowArchived') || {}).checked;
 
     // Grouping sentinels vs a real uid. Anything that is not a sentinel is one
     // person, and one person gets a server-side owner filter (see below).
@@ -31639,12 +31978,13 @@ window.openContactDetail = async function(contactId) {
           // coordinator partner → all partner islands; staff → everything.
           if (!window._partnerScopeOK(d)) return;
           if (d.channel === 'Internal Chat') return;
+          if (window._ixIsArchived(d) && !_ixShowArch) return;   // (v156.51-STAGE)
           if (staffFilter && !_ixStaffMatch(d, staffFilter)) return;
           if (statusFilter && d.status !== statusFilter) return;
           if (channelFilter && d.channel !== channelFilter) return;
           // Follow-up KPI filter: only show items with follow-up dates ≤ 7 days out
           if (_ixFollowUpOnly) {
-            if (!d.followUpDate || d.status === 'Closed') return;
+            if (!d.followUpDate || d.status === 'Closed' || window._ixIsArchived(d)) return;
             if (d.followUpDate > sevenStr) return;
           }
           rows.push(d);
@@ -31755,10 +32095,11 @@ window.openContactDetail = async function(contactId) {
         });
       }
 
-      // Counters
-      var total = rows.length;
-      var openCount = rows.filter(function(r) { return r.status === 'Open'; }).length;
-      var fuCount = rows.filter(function(r) { return r.followUpDate && r.followUpDate <= sevenStr && r.status !== 'Closed'; }).length;
+      // Counters -- archived rows are never counted, even when shown (v156.51-STAGE)
+      var _counted = rows.filter(function(r) { return !window._ixIsArchived(r); });
+      var total = _counted.length;
+      var openCount = _counted.filter(function(r) { return r.status === 'Open'; }).length;
+      var fuCount = _counted.filter(function(r) { return r.followUpDate && r.followUpDate <= sevenStr && r.status !== 'Closed'; }).length;
       document.getElementById('ixTotalCount').textContent = total;
       document.getElementById('ixOpenCount').textContent = openCount;
       document.getElementById('ixFollowUpCount').textContent = fuCount;
@@ -31797,6 +32138,7 @@ window.openContactDetail = async function(contactId) {
                           d.status === 'confirmed' ? 'Confirmed' :
                           d.status === 'new' ? 'New' :
                           d.status === 'pending' ? 'Pending' : (d.status || 'Open');
+        var _arcPill = window._ixIsArchived(d);   // grey Archived pill (v156.51-STAGE)
 
         var _formTagColors = { 'Signup':'#10b981', 'Contact Form':'#6366f1', 'Provider':'#8b5cf6',
           'Pledge':'#ec4899', 'Event Request':'#f59e0b', 'Volunteer':'#0891b2', 'Partner Application':'#dc2626' };
@@ -31813,13 +32155,13 @@ window.openContactDetail = async function(contactId) {
             (d.contactType ? '<br><span style="font-size:.78rem;color:var(--text-soft);">' + rsEscape(d.contactType) + '</span>' : '') +
           '</span>' +
           '<span>' + rsEscape(d.summary || '—') + (notesBadge ? '<div style="margin-top:3px;">' + notesBadge + '</div>' : '') + '</span>' +
-          '<span><span class="ix-status-badge ' + statusCls + '">' + rsEscape(statusLabel) + '</span></span>' +
+          '<span><span class="ix-status-badge ' + statusCls + '"' + (_arcPill ? ' style="background:#E2E8F0;color:#475569;"' : '') + '>' + rsEscape(statusLabel) + '</span></span>' +
           '<span>' + (function(o){ var p=o.split(/\s+/).filter(Boolean); return p.length>=2 ? rsEscape(p[0]+' '+p[1][0]+'.') : rsEscape(o); })(d.owner||'—') + '</span>' +
           '</div>';
       });
 
       body.innerHTML = html;
-      _ixExportRows = rows;
+      _ixExportRows = _counted;   // the CSV never carries archived rows (v156.51-STAGE)
 
     } catch (err) {
       body.innerHTML = '<div class="ix-empty" style="color:#DC2626;">Error: ' + err.message + '</div>';
@@ -32820,6 +33162,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       _gsCache.interactions = [];
       snap.forEach(function(doc) {
         var d = doc.data();
+        if (window._ixIsArchived(d)) return;   // (v156.51-STAGE)
         d._id = doc.id;
         _gsCache.interactions.push(d);
       });
@@ -47054,6 +47397,35 @@ window._ES_M524 = [
   ['Y1.a', 'Youth conference'], ['Y1.b', 'Youth materials: college, career, transition'],
   ['Y2.a', 'Skillz Lab'], ['Y2.b', 'Youth materials: IEP, ADR, literacy, SEL'], ['Y3.a', 'Youth Synergy']
 ];
+/* Hover help for every 524B box (v156.51-STAGE). One map, used by the Event
+   Summary, the one-off form, the New Interaction box and the interaction card. */
+window._M524_TIPS = {
+  '1.a': 'We co-hosted it: planned and ran it together with another organization.',
+  '1.b': 'We co-presented, or presented at their event.',
+  '1.c': 'Their event, we only handed out materials (booth, table). Also anything handed out at someone else’s event. Never at our own workshop.',
+  '2.a': 'Rights workshop for parents: IDEA, IEP, 504, disputes. Never on a Café (a Café is always 3.b).',
+  '2.b': 'Transition workshop, any age: kindergarten to after high school.',
+  '2.c': 'Packets that went home from a 2.a or 2.b workshop. Never on its own.',
+  '3.a': 'Connect-Gen, Learning Lab, SMART. Never a Café.',
+  '3.b': 'Parent Talk Café, always, whatever the topic.',
+  '3.c': 'Tips and Tools, on paper or online.',
+  '4.a': 'One-to-one help for a parent (office hours, clinic).',
+  '4.b': 'Case advocacy: with a family at an IEP, 504 or dispute meeting.',
+  '5.a': 'A workgroup, task force or advisory group where LDAH holds a seat.',
+  '5.b': 'A Parents as Partners volunteer helped (a parent who completed advocacy, not other volunteers).',
+  '6.a': 'Workshop for professionals: teachers, doctors, agencies.',
+  '6.b': 'Rights information given to professionals.',
+  'Y1.a': 'Youth conference.',
+  'Y1.b': 'Youth materials: college, career, transition.',
+  'Y2.a': 'Skillz Lab.',
+  'Y2.b': 'Youth materials: IEP, disputes, reading, SEL, My Future.',
+  'Y3.a': 'Youth Synergy.'
+};
+/* ' title="..."' for a 524B code, or '' when it has no tip. */
+window._m524Tip = function (code) {
+  var t = (window._M524_TIPS || {})[code];
+  return t ? ' title="' + rsEscape(t) + '"' : '';
+};
 /* 5.a "Which group?" (Daniel 2026-11-25). The federal measure counts GROUPS LDAH
    sits on (target 15), not meetings, so a 5.a tick asks which group. The list
    lives in settings/ed524Groups (Super Admins only can write settings, so a Super
@@ -47761,7 +48133,7 @@ function cmsRenderEventSummary(d, eventDoc, feedbackDocs, announcementSent) {
     '<div style="font-size:.72rem;color:var(--text-soft);margin:0 0 5px;line-height:1.4;">Tick what this counts toward on the 524B Status Chart. With none ticked, the chart decides from the title and tier.</div>' +
     '<div id="esMeasure524" onchange="_m524GrpSync(\'es\', this)" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:3px 12px;">' +
     window._ES_M524.map(function(m) {
-      return '<label style="display:flex;align-items:center;gap:6px;font-size:.78rem;font-weight:500;color:#334155;cursor:pointer;margin:0;">' +
+      return '<label' + window._m524Tip(m[0]) + ' style="display:flex;align-items:center;gap:6px;font-size:.78rem;font-weight:500;color:#334155;cursor:pointer;margin:0;">' +   /* hover help (v156.51-STAGE) */
         '<input type="checkbox" data-m524="' + rsEscape(m[0]) + '"' + (_m524Saved.indexOf(m[0]) !== -1 ? ' checked' : '') + ' style="margin:0;width:auto;">' +
         '<b style="min-width:30px;">' + rsEscape(m[0]) + '</b>' + rsEscape(m[1]) + '</label>';
     }).join('') + '</div>' + window._m524GrpHtml('es', summary.measure524Group) + '</div>';
@@ -60109,6 +60481,7 @@ window.cmsLoadCmsDashboard = async function() {
       // this same pass — no second read of every signup subcollection.
       evDirect.forEach(function(d) {
         var v = d.data() || {};
+        if (!window._evCounted(v)) return;   // duplicate or archived out of the counts (v156.51-STAGE)
         sigPromises.push({ col: 'events', title: v.title || '(untitled)', etype: v.eventType || '',
                            evArchived: v.archived === true, eventDate: v.eventDate || '',
                            evPip: !!v.partnerIsland,
@@ -60655,7 +61028,7 @@ async function cmsSavePaperFeedback(eventId, collection, sessionDate) {
   async function load() {
     var res = await Promise.all([db.collection('events').get(), db.collection('recurringEvents').get(), db.collection('eventFeedback').get()]);
     var events = {};
-    res[0].forEach(function(d) { var x = d.data() || {}; x._id = d.id; x._coll = 'events'; events[d.id] = x; });
+    res[0].forEach(function(d) { var x = d.data() || {}; if (!window._evCounted(x)) return; /* (v156.51-STAGE) */ x._id = d.id; x._coll = 'events'; events[d.id] = x; });
     res[1].forEach(function(d) { var x = d.data() || {}; x._id = d.id; x._coll = 'recurringEvents'; delete x.partnerIsland; events[d.id] = x; });
     var feedback = [];
     res[2].forEach(function(d) { var f = d.data() || {}; f._id = d.id; if (f.eventId) feedback.push(f); });
@@ -60963,6 +61336,7 @@ window.cmsBuildStaffActivityReport = async function() {
     var interactions = [];
     function addDoc(doc) {
       if (seen[doc.id]) return;
+      if (window._ixIsArchived(doc.data())) return;   // (v156.51-STAGE)
       seen[doc.id] = true;
       interactions.push(Object.assign({ _id: doc.id }, doc.data() || {}));
     }
@@ -61737,7 +62111,14 @@ window.cmsBuildStaffActivityReport = async function() {
     evSnap.forEach(function(d) { allEvents.push({ _id: d.id, _coll: 'events', ...d.data() }); });
     if (recSnap) recSnap.forEach(function(d) { allEvents.push({ _id: d.id, _coll: 'recurringEvents', ...d.data() }); });
     // A one-off archived as a duplicate (duplicateOf, 10-08) never counts.
-    allEvents = allEvents.filter(function(e) { return !e.duplicateOf; });
+    /* Nor does one archived out of the counts (excludedFromCounts, v156.51-STAGE).
+       Admins can still reach those from the ARCHIVED picker on the filter bar,
+       which is where Restore lives. */
+    _eaCache.archivedOneOffs = allEvents.filter(function(e) {
+      return e._coll === 'events' && e.isOneOff === true && !e.duplicateOf && e.excludedFromCounts === true;
+    }).map(function(e) { return { id: e._id, title: e.title || '(untitled)', date: e.eventDate || '' }; })
+      .sort(function(a, b) { return String(b.date).localeCompare(String(a.date)); });
+    allEvents = allEvents.filter(function(e) { return window._evCounted(e); });
 
     // Lazy-load split (perf): 'initial' (default) skips One-Off events so we
     // don't fetch a signups sub-collection for the ~130 one-off cards on every
@@ -62198,6 +62579,17 @@ window.cmsBuildStaffActivityReport = async function() {
     if (window.isSuperPartner && window.isSuperPartner()) {
       html += '<div><label style="display:block;font-size:.72rem;color:var(--text-soft);font-weight:600;margin-bottom:3px;">PIP ONLY &middot; ISLAND</label>'
         + window.rptIslandSelectHtml("window._rptIsland=this.value;cmsEARerenderCards()").replace('margin-left:6px;', 'width:100%;padding:7px 10px;') + '</div>';
+    }
+    /* Archived one-offs (v156.51-STAGE): admins only. They are left out of every
+       figure; picking one opens it, where it can be restored. */
+    var _eaArc = _eaCache.archivedOneOffs || [];
+    var _eaRole = (window.currentUserData && window.currentUserData.role) || '';
+    if (_eaArc.length && (_eaRole === 'superAdmin' || _eaRole === 'admin')) {
+      html += '<div><label style="display:block;font-size:.72rem;color:var(--text-soft);font-weight:600;margin-bottom:3px;">ARCHIVED</label>';
+      html += '<select style="width:100%;padding:7px 10px;border:1px solid #CBD5E1;border-radius:6px;font-size:.85rem;background:#F1F5F9;color:#475569;" title="One-off events archived out of the counts. Pick one to open it and restore it." onchange="if(this.value){cmsOpenOneOffModal(this.value);this.value=\'\';}">';
+      html += '<option value="">' + _eaArc.length + ' archived (not counted)</option>';
+      _eaArc.forEach(function(a) { html += '<option value="' + _esc(a.id) + '">' + _esc((a.date ? a.date + ' ' : '') + a.title) + '</option>'; });
+      html += '</select></div>';
     }
     html += '<div><button class="btn btn-ghost" style="width:100%;font-size:.82rem;" onclick="cmsEAClearFilters()" title="Resets every filter box above back to its starting value.">Clear</button></div>';
     bar.innerHTML = html;
@@ -64083,7 +64475,7 @@ async function _prLoadAll() {
      exclusion can be shown and reversed. */
   evSnap.forEach(function(d) {
     var v = d.data() || {}; allIds[d.id] = 1;
-    if (v.duplicateOf) return;   // archived duplicate (10-08): never counted
+    if (!window._evCounted(v)) return;   // archived duplicate (10-08) or archived out of the counts (v156.51-STAGE): never counted
     sources.push({ id: d.id, v: v, coll: 'events', basis: 'event', archived: v.archived === true });
   });
   recSnap.forEach(function(d) {
@@ -64128,6 +64520,7 @@ async function _prLoadAll() {
   var advocacy = {};
   ixSnap.forEach(function(d) {
     var x = d.data() || {};
+    if (window._ixIsArchived(x)) return;   // (v156.51-STAGE)
     if (!x.contactId) return;
     if (!(x.workflowStep === 'caseAdvocacy' || x.caseAdvocacy === true)) return;
     var mgmt = x.serviceLevel === 'management' || (!x.serviceLevel && x.caseAdvocacySource === 'lions-screening');
@@ -64804,6 +65197,7 @@ window.prExportCsv = function() {
   // per attendee, so the report renders it with no report changes.
   var _ooAttendees = [];          // [{contactId,name,email,phone,type,_contact,_existing}]
   var _ooEditId = null;           // eventId when editing, else null
+  var _ooKeepArchived = false;    // archived out of the counts, or restored from it: a Save keeps archived:true (v156.51-STAGE)
   /* Upcoming mode (2026-09-10). A one-off is normally a record of something
      that already happened, so it saves archived. An upcoming event has not
      happened: it stays live until the day after, gets a QR table flyer, and is
@@ -65456,7 +65850,7 @@ window.prExportCsv = function() {
       '<div style="font-size:.72rem;color:#64748B;margin:0 0 5px;line-height:1.4;">Tick what this counts toward on the 524B Status Chart. With none ticked, the chart decides from the title and tier.</div>' +
       '<div id="ooMeasure524" onchange="_m524GrpSync(\'oo\', this)" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:3px 12px;">' +
       window._ES_M524.map(function (m) {
-        return '<label style="display:flex;align-items:center;gap:6px;font-size:.76rem;font-weight:500;color:#334155;cursor:pointer;margin:0;">' +
+        return '<label' + window._m524Tip(m[0]) + ' style="display:flex;align-items:center;gap:6px;font-size:.76rem;font-weight:500;color:#334155;cursor:pointer;margin:0;">' +   /* hover help (v156.51-STAGE) */
           '<input type="checkbox" data-m524="' + rsEscape(m[0]) + '"' + (saved.indexOf(m[0]) !== -1 ? ' checked' : '') + ' style="margin:0;width:auto;">' +
           '<b style="min-width:30px;">' + rsEscape(m[0]) + '</b>' + rsEscape(m[1]) + '</label>';
       }).join('') + '</div>' + window._m524GrpHtml('oo', savedGrp);
@@ -65487,6 +65881,8 @@ window.prExportCsv = function() {
       try { Promise.resolve(window.loadContacts()).catch(function() {}); } catch (_) {}
     }
     var presenterSel = '', matPacked = {}, matDiss = {}, matOther = [], _ooFbOn = true;
+    _ooKeepArchived = false;
+    _ooArchiveUi(null);   // (v156.51-STAGE) reset; the edit branch below fills it
     var ov = document.getElementById('oneOffOverlay');
     document.getElementById('oneOffModalTitle').textContent = _ooEditId
       ? 'Edit One-Off Event'
@@ -65558,6 +65954,8 @@ window.prExportCsv = function() {
         var doc = await _ooEvP;
         if (doc.exists) {
           var d = doc.data();
+          _ooKeepArchived = d.excludedFromCounts === true || !!d.restoredFromArchiveAt;   // (v156.51-STAGE)
+          _ooArchiveUi(d);
           /* Editing an upcoming event must not archive it. The save below
              writes archived from this flag, so carry it in from the doc. */
           if (d.qrTableEvent === true) {
@@ -65617,6 +66015,107 @@ window.prExportCsv = function() {
     if (_ooGrEl && window._grantChips) window._grantChips('oneOffGrant');
     if (ov) ov.style.display = 'flex';
     } finally { window._ldahBusy(false); }
+  };
+
+  /* ── Archive a one-off out of the counts (v156.51-STAGE) ──
+     One-offs are born archived:true, which only means "in the past", so this
+     uses its own field: excludedFromCounts. _evCounted() leaves it out of the
+     Event Attendance Report, OSEP export, PTI Board, 524B, PACE, KOM, the
+     dashboard signups and the contact card. Owner (creator) or admin archives;
+     admins restore. An ordinary Save never touches these fields. */
+  function _ooIsAdmin() {
+    var r = (window.currentUserData && window.currentUserData.role) || '';
+    return r === 'superAdmin' || r === 'admin';
+  }
+  function _ooArchiveUi(d) {
+    var ban = document.getElementById('oneOffArchivedBanner');
+    var ab = document.getElementById('oneOffArchiveBtn');
+    var rb = document.getElementById('oneOffRestoreBtn');
+    if (ban) { ban.style.display = 'none'; ban.innerHTML = ''; }
+    if (ab) ab.style.display = 'none';
+    if (rb) rb.style.display = 'none';
+    if (!d || !_ooEditId) return;
+    var uid = (window.currentUserData && window.currentUserData.uid) || '';
+    if (d.excludedFromCounts === true) {
+      var at = (d.excludedFromCountsAt && d.excludedFromCountsAt.toDate) ? d.excludedFromCountsAt.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+      if (ban) {
+        ban.innerHTML = '<div style="font-weight:800;font-size:.9rem;">Archived — not counted</div>' +
+          '<div style="margin-top:3px;">By ' + rsEscape(d.excludedFromCountsBy || 'unknown') + (at ? ' on ' + at : '') +
+          '. Reason: ' + rsEscape(d.excludedFromCountsReason || '(none given)') + '</div>';
+        ban.style.display = '';
+      }
+      if (rb && _ooIsAdmin()) rb.style.display = '';
+    } else if (ab && (_ooIsAdmin() || (uid && uid === d.createdByUid))) {
+      ab.style.display = '';
+    }
+  }
+  async function _ooAfterArchiveChange() {
+    window.cmsCloseOneOffModal();
+    var done = (typeof window._eaLiveRefresh === 'function') ? await window._eaLiveRefresh(true) : false;
+    var panel = document.getElementById('eventAttendanceInGrid');
+    if (!done && panel && panel.offsetParent && typeof window.cmsBuildEventAttendanceReport === 'function') await window.cmsBuildEventAttendanceReport();
+  }
+  window.cmsOoArchive = async function() {
+    var id = _ooEditId;
+    if (!id) return;
+    var reason = prompt('Why are you archiving this event? It stays on file but is left out of every count and report.');
+    if (reason === null) return;
+    reason = String(reason).replace(/\s+/g, ' ').trim().slice(0, 500);
+    if (!reason) { alert('Type a reason to archive it.'); return; }
+    try {
+      var snap = await db.collection('events').doc(id).get();
+      if (!snap.exists) { _showToast('Event not found.', '#DC2626'); return; }
+      var d = snap.data() || {};
+      var u = window.currentUserData || {};
+      if (d.isOneOff !== true) { alert('Only a one-off event can be archived here.'); return; }
+      if (!_ooIsAdmin() && !(u.uid && u.uid === d.createdByUid)) { alert('Only the person who added it or an admin can archive this.'); return; }
+      if (d.excludedFromCounts === true) { _showToast('Already archived.', '#D97706'); return; }
+      var upd = {
+        excludedFromCounts: true,
+        excludedFromCountsBy: u.displayName || '',
+        excludedFromCountsByUid: u.uid || '',
+        excludedFromCountsAt: firebase.firestore.FieldValue.serverTimestamp(),
+        excludedFromCountsReason: reason,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      };
+      /* An upcoming one-off is still archived:false. Archiving it here makes the
+         nightly sweep skip it, so no wrap-up emails go out. One-offs never send
+         lifecycle email (_oneOffEmailSuppressed), so this flip sends nothing. */
+      if (d.archived !== true) upd.archived = true;
+      await db.collection('events').doc(id).update(upd);
+      if (typeof auditLog === 'function') auditLog('Archived one-off event', (d.title || id) + ' — ' + (d.eventDate || '') + ' — reason: ' + reason + ' [' + id + ']');
+      _showToast('Archived. It no longer counts anywhere.', '#475569');
+      await _ooAfterArchiveChange();
+    } catch (e) {
+      _showToast('Could not archive: ' + (e && e.message || e), '#DC2626');
+    }
+  };
+  window.cmsOoRestore = async function() {
+    var id = _ooEditId;
+    if (!id) return;
+    if (!_ooIsAdmin()) { alert('Only an admin can restore an archived event.'); return; }
+    if (!confirm('Restore this event? It will count again.')) return;
+    try {
+      var snap = await db.collection('events').doc(id).get();
+      if (!snap.exists) { _showToast('Event not found.', '#DC2626'); return; }
+      var d = snap.data() || {};
+      if (d.excludedFromCounts !== true) { _showToast('This event is not archived.', '#D97706'); return; }
+      var u = window.currentUserData || {};
+      var del = firebase.firestore.FieldValue.delete();
+      // archived stays as it is: restoring never re-opens an upcoming event.
+      await db.collection('events').doc(id).update({
+        excludedFromCounts: del, excludedFromCountsBy: del, excludedFromCountsByUid: del,
+        excludedFromCountsAt: del, excludedFromCountsReason: del,
+        restoredFromArchiveBy: u.displayName || '',
+        restoredFromArchiveAt: firebase.firestore.FieldValue.serverTimestamp(),
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      });
+      if (typeof auditLog === 'function') auditLog('Restored archived one-off event', (d.title || id) + ' — ' + (d.eventDate || '') + ' (archived by ' + (d.excludedFromCountsBy || 'unknown') + ': ' + (d.excludedFromCountsReason || '') + ') [' + id + ']');
+      _showToast('Restored. It counts again.', '#16A34A');
+      await _ooAfterArchiveChange();
+    } catch (e) {
+      _showToast('Could not restore: ' + (e && e.message || e), '#DC2626');
+    }
   };
 
   window.cmsCloseOneOffModal = function() {
@@ -65694,7 +66193,7 @@ window.prExportCsv = function() {
       if (eventId) {
         var _ooUpd = {
           title: name, description: description, location: location, eventDate: dateIso,
-          isOneOff: true, archived: !_ooFutureMode, 'summary.presenter': presenter, 'summary.presenterUid': _ooPres.uid || '', 'summary.presenterEmail': _ooPres.outside ? (_ooPres.email || '') : '', 'summary.tierModel': tier, 'summary.materialsPacked': mats.packed, 'summary.materialsDisseminated': mats.diss, 'summary.materialsOther': mats.other, 'summary.presenterComments': comments, feedbackEmails: _ooFeedbackOn(), updatedAt: ts()
+          isOneOff: true, archived: (_ooKeepArchived || !_ooFutureMode), 'summary.presenter': presenter, 'summary.presenterUid': _ooPres.uid || '', 'summary.presenterEmail': _ooPres.outside ? (_ooPres.email || '') : '', 'summary.tierModel': tier, 'summary.materialsPacked': mats.packed, 'summary.materialsDisseminated': mats.diss, 'summary.materialsOther': mats.other, 'summary.presenterComments': comments, feedbackEmails: _ooFeedbackOn(), updatedAt: ts()
         };
         if (m524) { _ooUpd['summary.measure524'] = m524; _ooUpd['summary.measure524Group'] = m524Grp; }
         if (_ooGrant) Object.assign(_ooUpd, _ooGrant);   // (v154.09-STAGE)
@@ -66437,7 +66936,7 @@ window.prExportCsv = function() {
       var evSnap = await db.collection('events').get();
       var rcSnap = await db.collection('recurringEvents').get();
       var events = [];
-      evSnap.forEach(function(d) { var x = d.data() || {}; x._id = d.id; x._coll = 'events'; if (_komIsKomDoc(x)) events.push(x); });
+      evSnap.forEach(function(d) { var x = d.data() || {}; x._id = d.id; x._coll = 'events'; if (_komIsKomDoc(x) && window._evCounted(x)) events.push(x); });   // (v156.51-STAGE)
       rcSnap.forEach(function(d) { var x = d.data() || {}; x._id = d.id; x._coll = 'recurringEvents'; if (_komIsKomDoc(x)) events.push(x); });
 
       /* Month map for the compliance strip: every month of the term, so a gap
@@ -66583,6 +67082,7 @@ window.prExportCsv = function() {
         ixSnap.forEach(function(d) {
           var x = d.data() || {};
           if (x.status === 'Closed') return;
+          if (window._ixIsArchived(x)) return;   // (v156.51-STAGE)
           if (x.contactId && contactIds[x.contactId]) followUp++;
         });
       } catch (_) { followUp = 0; }
@@ -68538,7 +69038,7 @@ async function _carCheckInsLoad() {
   var rows = [];
   try {
     var snap = await db.collection('interactions').where('workflowStep', '==', 'advocacyCheckInReview').get();
-    snap.forEach(function (d) { var x = d.data() || {}; x._id = d.id; rows.push(x); });
+    snap.forEach(function (d) { var x = d.data() || {}; if (window._ixIsArchived(x)) return; /* (v156.51-STAGE) */ x._id = d.id; rows.push(x); });
   } catch (e) { host.innerHTML = '<div style="color:#DC2626;">Could not load check-ins: ' + esc(e.message) + '</div>'; return; }
   rows.sort(function (a, b) { return String((b.checkIn || {}).answeredAt || '').localeCompare(String((a.checkIn || {}).answeredAt || '')); });
   var sentN = 0; try { sentN = (await db.collection('contacts').where('advocacyCheckInSentAt', '>', new Date(0)).get()).size; } catch (_s) {}
@@ -68701,6 +69201,7 @@ window.cmsBuildCaseAdvocacyReport = async function() {
     var fam = {};
     snaps[0].forEach(function(doc) {
       var v = doc.data() || {}; v._id = doc.id;
+      if (window._ixIsArchived(v)) return;   // (v156.51-STAGE)
       if (!_carIsAdv(v)) return;
       if (_carSandboxHidden(v.contactId)) return;   /* sandbox family not on my list (v152.29) */
       /* PIP cases are not LDAH's caseload (Daniel 2026-09-25): each partner
@@ -69648,7 +70149,7 @@ async function _pbLoadAll() {
   var _evRec = await Promise.all([db.collection('events').get(), db.collection('recurringEvents').get()]);
   var evSnap = _evRec[0], recSnap = _evRec[1];
   var sources = [];
-  evSnap.forEach(function (d) { if ((d.data() || {}).duplicateOf) return; sources.push({ id: d.id, v: d.data() || {}, coll: 'events' }); });  // duplicateOf = archived duplicate (10-08)
+  evSnap.forEach(function (d) { if (!window._evCounted(d.data() || {})) return; sources.push({ id: d.id, v: d.data() || {}, coll: 'events' }); });  // duplicateOf = archived duplicate (10-08); excludedFromCounts (v156.51-STAGE)
   recSnap.forEach(function (d) { sources.push({ id: d.id, v: d.data() || {}, coll: 'recurringEvents' }); });
 
   /* Speed (v151.72): every event's signups used to be read one at a time
@@ -69774,6 +70275,7 @@ async function _pbLoadAll() {
   var interactions = [];
   ixSnap.forEach(function (d) {
     var x = d.data() || {};
+    if (window._ixIsArchived(x)) return;   // (v156.51-STAGE)
     interactions.push({
       id: d.id, pip: !!x.partnerIsland, pIsland: x.partnerIsland || '',
       date: _pbTsISO(x.createdAt),
@@ -70051,7 +70553,7 @@ async function _tfLoad() {
   [[got[0], 'events'], [got[1], 'recurringEvents']].forEach(function (pair) {
     pair[0].forEach(function (d) {
       var v = d.data() || {};
-      if (v.duplicateOf) return;
+      if (!window._evCounted(v)) return;   // duplicate or archived out of the counts (v156.51-STAGE)
       if (!window._sandboxOK(v)) return;
       var coll = pair[1];
       var base = { kind: 'event', coll: coll, docId: d.id, title: v.title || '(untitled)', pip: !!v.partnerIsland,
@@ -70084,6 +70586,7 @@ async function _tfLoad() {
   });
   got[2].forEach(function (d) {
     var x = d.data() || {};
+    if (window._ixIsArchived(x)) return;   // (v156.51-STAGE)
     if (_pbTier(x.interactionType) !== 'Tier 4') return;
     if (!window._sandboxOK(x)) return;
     rows.push({ kind: 'ix', coll: 'interactions', docId: d.id, id: 'interactions/' + d.id, key: '',
@@ -75263,6 +75766,7 @@ async function _cmrIxByContact(ids) {
   snaps.forEach(function (s) {
     s.forEach(function (d) {
       var v = d.data() || {}; v._id = d.id;
+      if (window._ixIsArchived(v)) return;   // (v156.51-STAGE)
       (out[v.contactId] = out[v.contactId] || []).push(v);
     });
   });
@@ -75307,7 +75811,7 @@ window.cmsBuildCaseManagementReport = async function (opts) {
     _cmrToday = _cmrHstDay(new Date());
     var caseSnap = await db.collection('interactions').where('workflowStep', '==', 'caseAdvocacy').get();
     var files = [];
-    caseSnap.forEach(function (d) { var v = d.data() || {}; v._id = d.id; files.push(v); });
+    caseSnap.forEach(function (d) { var v = d.data() || {}; if (window._ixIsArchived(v)) return; /* (v156.51-STAGE) */ v._id = d.id; files.push(v); });
     var cids = files.map(function (f) { return f.contactId; });
     var both = await Promise.all([_cmrByIds('contacts', cids), _cmrIxByContact(cids)]);
     _cmrRows = _cmrShape(files, both[0], both[1], _cmrToday, function (c) { return window._sandboxOK(c); });
@@ -76767,7 +77271,7 @@ window.cmsBuildMembershipReport = async function() {
         .where('createdAt', '>=', cutoff)
         .get();
       var docs = [];
-      snap.forEach(function(d){ docs.push(d.data() || {}); });
+      snap.forEach(function(d){ var _x = d.data() || {}; if (window._ixIsArchived(_x)) return; /* (v156.51-STAGE) */ docs.push(_x); });
       docs = window.scopeReportDocs(docs, 'is');
       window.renderReportScopeToggle('isScopeHost', 'is', 'both', 'rptSetScopeIS');
       var agg = _isAggregate(docs);
@@ -79061,6 +79565,7 @@ window.cmsBuildMembershipReport = async function() {
       var open = [];
       snap.forEach(function (doc) {
         var x = doc.data() || {};
+        if (window._ixIsArchived(x)) return;   // (v156.51-STAGE)
         if (x.status === 'Open') open.push({ id: doc.id, d: x });
       });
       if (!open.length) { host.innerHTML = '<div class="cms-empty"><p>Nothing waiting.</p></div>'; return; }
@@ -80221,6 +80726,8 @@ window.cmsBuildMembershipReport = async function() {
       <button type="button" onclick="cmsCloseOneOffModal()" style="background:none;border:none;color:#fff;font-size:1.3rem;cursor:pointer;line-height:1;">&times;</button>
     </div>
     <div style="padding:18px;max-height:84vh;overflow-y:auto;">
+      <!-- Archived out of the counts (v156.51-STAGE); filled by _ooArchiveUi. -->
+      <div id="oneOffArchivedBanner" style="display:none;background:#F1F5F9;border:1px solid #CBD5E1;border-radius:10px;padding:10px 12px;margin-bottom:12px;color:#334155;font-size:.84rem;"></div>
       <div style="margin-bottom:12px;">
         <label style="display:block;font-size:.78rem;font-weight:600;color:#475569;margin-bottom:4px;">Event name *</label>
         <input id="oneOffName" type="text" placeholder="e.g. Resource Fair Pop-Up" style="width:100%;padding:8px 10px;border:1px solid #CBD5E1;border-radius:6px;font-size:.9rem;">
@@ -80383,6 +80890,9 @@ window.cmsBuildMembershipReport = async function() {
       </div>
     </div>
     <div style="padding:12px 18px;border-top:1px solid #F1F5F9;display:flex;justify-content:flex-end;gap:10px;background:#fff;">
+      <!-- Archive / Restore (v156.51-STAGE): shown by _ooArchiveUi when editing. -->
+      <button type="button" id="oneOffArchiveBtn" onclick="cmsOoArchive()" style="display:none;margin-right:auto;font-size:.85rem;background:#fff;border:1px solid #CBD5E1;border-radius:6px;padding:7px 14px;cursor:pointer;color:#475569;font-weight:600;" title="Keeps the event on file but leaves it out of every count and report.">Archive</button>
+      <button type="button" id="oneOffRestoreBtn" onclick="cmsOoRestore()" style="display:none;margin-right:auto;font-size:.85rem;background:#475569;border:none;border-radius:6px;padding:7px 14px;cursor:pointer;color:#fff;font-weight:600;" title="Puts the event back in the counts.">Restore</button>
       <button type="button" onclick="cmsCloseOneOffModal()" style="font-size:.85rem;background:#fff;border:1px solid #CBD5E1;border-radius:6px;padding:7px 14px;cursor:pointer;color:#475569;">Cancel</button>
       <button type="button" id="oneOffSaveBtn" onclick="cmsSaveOneOff()" style="font-size:.85rem;background:#DB2777;color:#fff;border:none;border-radius:6px;padding:7px 16px;cursor:pointer;font-weight:600;">Save</button>
     </div>
@@ -81110,6 +81620,7 @@ window.cmsBuildMembershipReport = async function() {
       cs.forEach(function(d){
         var x = d.data()||{};
         if (!x.contactId) return;
+        if (window._ixIsArchived(x)) return;   // (v156.51-STAGE)
         _srCaseByContact[x.contactId] = { due: String(x.caseAdvocacyContactDueDate||''), status: String(x.status||''), level: String(x.serviceLevel||'') };
       });
     } catch (e) { console.warn('screenings: case lookup failed:', e && e.message); }
