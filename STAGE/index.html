@@ -6330,7 +6330,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.53-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.54-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -66856,6 +66856,33 @@ window.prExportCsv = function() {
      the report says how many Lions children are Native Hawaiian and referred.
      Remembered per browser. */
   var _komLions = (function () { try { return localStorage.getItem('komLions') === '1'; } catch (e) { return false; } })();
+  /* Save the typed-in Otitis Media columns of the month-by-month table (2026-12-02),
+     one komMonthlyReports doc per month, only months that changed. */
+  window.cmsKomSaveOtitis = async function () {
+    if (!_komCache || !_komCache.monthSummary) return;
+    var note = document.getElementById('komOtitisNote');
+    var num = function (id) { var el = document.getElementById(id); if (!el) return undefined; var v = parseInt(el.value, 10); return isNaN(v) ? null : v; };
+    var me = window.currentUserData || {};
+    var who = window.currentUserName || me.displayName || '';
+    var uid = me.uid || (firebase.auth().currentUser && firebase.auth().currentUser.uid) || '';
+    var n = 0;
+    try {
+      for (var i = 0; i < _komCache.monthSummary.length; i++) {
+        var m = _komCache.monthSummary[i];
+        var e = num('kom_ote_' + m.month), dx = num('kom_otd_' + m.month);
+        if (e === undefined && dx === undefined) continue;
+        if (e === m.otEdu && dx === m.otDx) continue;
+        await db.collection('komMonthlyReports').doc(m.month).set({ month: m.month, otitisEducation: e, otitisDiagnosed: dx,
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(), updatedByUid: uid, updatedByName: who }, { merge: true });
+        m.otEdu = e; m.otDx = dx; n++;
+      }
+      if (typeof auditLog === 'function' && n) auditLog('Saved KOM Otitis Media counts', n + ' month' + (n === 1 ? '' : 's'));
+      if (note) { note.style.color = '#15803D'; note.textContent = n ? 'Saved ' + n + ' month' + (n === 1 ? '' : 's') + '.' : 'Nothing changed.'; }
+      if (n) _komRender();
+    } catch (err) {
+      if (note) { note.style.color = '#DC2626'; note.textContent = 'Could not save: ' + (err.message || err); }
+    }
+  };
   window.cmsKomToggleLions = function (on) {
     _komLions = !!on;
     try { localStorage.setItem('komLions', on ? '1' : '0'); } catch (e) {}
@@ -67162,11 +67189,59 @@ window.prExportCsv = function() {
           asqDone++;
         });
       } catch (_) { asqDone = 0; }
+      /* Month-by-month screening summary (Daniel 2026-12-02), every month of the term,
+         the same columns as the 2025-26 table. CHILDREN, not screenings: a child
+         screened twice in a month counts once. Abnormal = any hearing or vision
+         screening that month that did not pass. Connected to services = an abnormal
+         child whose family has a case (advocacy or management). Referred for medical
+         evaluation = every abnormal child (the results letter refers them on).
+         Otitis Media education and diagnosis are recorded nowhere, so they are
+         typed in per month. The Lions switch applies. */
+      var _caseContacts = {};
+      try {
+        var _cq = await db.collection('interactions').where('workflowStep', '==', 'caseAdvocacy').get();
+        _cq.forEach(function (cd) { var cx = cd.data() || {}; if (cx.contactId && cx.status !== 'Archived') _caseContacts[cx.contactId] = 1; });
+      } catch (_) {}
+      var _mon = {};
+      _komMonthList().forEach(function (k) { _mon[k] = {}; });
+      Object.keys(allContacts).forEach(function (id) {
+        var c = allContacts[id];
+        (Array.isArray(c.screenings) ? c.screenings : []).forEach(function (s) {
+          if (!s || s.notScreening) return;
+          if (String(s.source || '') === 'lions-screening' && !_komLions) return;
+          var mk = String(_komScreeningDate(s) || '').slice(0, 7);
+          if (!_mon[mk]) return;
+          var ty = String(s.screeningType || '').toLowerCase(), screened = false, bad = false;
+          if (ty === 'hearing' || ty === 'vision') { screened = true; bad = String(s.outcome || '').toLowerCase() === 'refer'; }
+          else if (s.results) {
+            var r = s.results, ab = s.absent || {}, hh = r.hearing || {}, oae = hh.oae || {}, t2 = hh.tympanometry || {}, dist = (r.vision || {}).distance || {};
+            if (!ab.hearing && (oae.right || oae.left || t2.right || t2.left)) { screened = true; if (oae.right === 'Fail' || oae.left === 'Fail') bad = true; }
+            if (!ab.vision && (dist.right || dist.left)) { screened = true; if (dist.right === 'Fail' || dist.left === 'Fail') bad = true; }
+          }
+          if (!screened) return;
+          var nm = s.childName || (s.child ? [s.child.firstName, s.child.lastName].filter(Boolean).join(' ') : '');
+          var key = id + '|' + String(nm).toLowerCase().replace(/[^a-z]/g, '');
+          var row = _mon[mk][key] || (_mon[mk][key] = { nh: _komScreenedChildNH(c, nm, s), bad: false, cid: id });
+          if (bad) row.bad = true;
+        });
+      });
+      var _allManual = {};
+      try { var _mq = await db.collection('komMonthlyReports').get(); _mq.forEach(function (md) { _allManual[md.id] = md.data() || {}; }); } catch (_) {}
+      var monthSummary = _komMonthList().map(function (k) {
+        var kids = Object.keys(_mon[k]).map(function (x) { return _mon[k][x]; });
+        var badKids = kids.filter(function (x) { return x.bad; });
+        var mm = _allManual[k] || {};
+        return { month: k, total: kids.length, nh: kids.filter(function (x) { return x.nh; }).length,
+          abnormal: badKids.length, abnormalNH: badKids.filter(function (x) { return x.nh; }).length,
+          connected: badKids.filter(function (x) { return _caseContacts[x.cid]; }).length,
+          otEdu: (typeof mm.otitisEducation === 'number') ? mm.otitisEducation : null,
+          otDx: (typeof mm.otitisDiagnosed === 'number') ? mm.otitisDiagnosed : null };
+      });
       var _lkList = Object.keys(lionsKids).map(function (k) { return lionsKids[k]; });
       var lionsNH = _lkList.filter(function (x) { return x.nh; }).length;
       var lionsNHRef = _lkList.filter(function (x) { return x.nh && x.refer; }).length;
       _komCache = {
-        asqDone: asqDone, lionsOn: _komLions, lionsKids: _lkList.length, lionsNH: lionsNH, lionsNHRef: lionsNHRef,
+        monthSummary: monthSummary, asqDone: asqDone, lionsOn: _komLions, lionsKids: _lkList.length, lionsNH: lionsNH, lionsNHRef: lionsNHRef,
         month: month, monthEvents: monthEvents, byMonth: byMonth,
         served: served, nhServed: nhServed, hearing: hearing, vision: vision,
         hearingRefer: hearingRefer, trainingSessions: trainingSessions,
@@ -67313,6 +67388,49 @@ window.prExportCsv = function() {
       html += '</tbody></table></div>';
     }
 
+    /* ── Month-by-month screening summary (Daniel 2026-12-02) ── */
+    var ms = d.monthSummary || [];
+    if (ms.length) {
+      var nowK = ((typeof _localToday === 'function') ? _localToday() : new Date().toISOString().slice(0, 10)).slice(0, 7);
+      var thS = th + 'text-align:right;white-space:normal;line-height:1.25;';
+      var tdR = td + 'text-align:right;';
+      var tot = { total: 0, nh: 0, non: 0, abnormal: 0, abnormalNH: 0, normalNH: 0, connected: 0, otEdu: 0, ref: 0, otDx: 0 };
+      var cellIn = function (id, v, future) {
+        return future ? '' : '<input type="number" min="0" step="1" id="' + id + '" value="' + (v == null ? '' : v) + '" style="width:64px;text-align:right;padding:3px 5px;border:1px solid #CBD5E1;border-radius:5px;">';
+      };
+      html += '<div style="' + card + '">'
+        + '<div style="font-weight:700;font-size:.95rem;margin-bottom:4px;">Screening summary, month by month</div>'
+        + '<div style="font-size:.8rem;color:var(--text-soft);margin-bottom:12px;">Children, not screenings: a child screened twice in a month counts once. Abnormal = a hearing or vision screening that did not pass. Connected to services = an abnormal child whose family has a case. Referred for medical evaluation = every abnormal child. The two white boxes are typed in: nothing records Otitis Media education or a provider diagnosis. ' + (d.lionsOn ? 'Lions Club screenings are included.' : 'Lions screenings are not included.') + '</div>'
+        + '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;min-width:880px;"><thead><tr>'
+        + '<th style="' + th + '">MONTH 2026-2027</th>'
+        + ['TOTAL CHILDREN SCREENED', 'Native Hawaiian', 'Non-Native Hawaiian', 'Abnormal Screening', 'Abnormal Native Hawaiian', 'Normal NH Screening', 'Connected to Services', 'Received Education on Otitis Media', 'Referred for Medical Evaluation', 'If known, Was he/she diagnosed with Otitis Media by Provider?'].map(function (h) { return '<th style="' + thS + '">' + h + '</th>'; }).join('')
+        + '</tr></thead><tbody>';
+      ms.forEach(function (m) {
+        var future = m.month > nowK;
+        var non = m.total - m.nh, normNH = m.nh - m.abnormalNH;
+        if (!future) {
+          tot.total += m.total; tot.nh += m.nh; tot.non += non; tot.abnormal += m.abnormal; tot.abnormalNH += m.abnormalNH;
+          tot.normalNH += normNH; tot.connected += m.connected; tot.ref += m.abnormal; tot.otEdu += (m.otEdu || 0); tot.otDx += (m.otDx || 0);
+        }
+        var f = function (v) { return future ? '<span style="color:#CBD5E1;">&mdash;</span>' : _pbFmt(v); };
+        html += '<tr' + (future ? ' style="background:#F8FAFC;"' : '') + '>'
+          + '<td style="' + td + 'white-space:nowrap;font-weight:600;">' + rsEscape(_komMonthLabel(m.month)) + '</td>'
+          + '<td style="' + tdR + '">' + f(m.total) + '</td><td style="' + tdR + '">' + f(m.nh) + '</td><td style="' + tdR + '">' + f(non) + '</td>'
+          + '<td style="' + tdR + '">' + f(m.abnormal) + '</td><td style="' + tdR + '">' + f(m.abnormalNH) + '</td><td style="' + tdR + '">' + f(normNH) + '</td>'
+          + '<td style="' + tdR + '">' + f(m.connected) + '</td>'
+          + '<td style="' + tdR + '">' + cellIn('kom_ote_' + m.month, m.otEdu, future) + '</td>'
+          + '<td style="' + tdR + '">' + f(m.abnormal) + '</td>'
+          + '<td style="' + tdR + '">' + cellIn('kom_otd_' + m.month, m.otDx, future) + '</td>'
+          + '</tr>';
+      });
+      html += '<tr style="background:#F1F5F9;font-weight:700;"><td style="' + td + '">Totals to date:</td>'
+        + [tot.total, tot.nh, tot.non, tot.abnormal, tot.abnormalNH, tot.normalNH, tot.connected, tot.otEdu, tot.ref, tot.otDx].map(function (v) { return '<td style="' + tdR + '">' + _pbFmt(v) + '</td>'; }).join('')
+        + '</tr></tbody></table></div>'
+        + '<div class="cd-back-print-hide" style="margin-top:10px;display:flex;align-items:center;gap:10px;">'
+        + '<button class="btn btn-primary" style="font-size:.85rem;padding:7px 16px;" onclick="cmsKomSaveOtitis()">Save Otitis Media counts</button>'
+        + '<span id="komOtitisNote" style="font-size:.8rem;color:var(--text-soft);"></span></div></div>';
+    }
+
     body.innerHTML = html;
   }
 
@@ -67381,8 +67499,13 @@ window.prExportCsv = function() {
       ['Participants requiring follow-up', d.followUp, 'Children whose hearing or vision screening this month was a refer or fail (' + d.hearingRefer + ' hearing, ' + (d.visionRefer || 0) + ' vision), each child once, ' + (d.lionsOn ? 'Lions Club included' : 'Lions not included')],
       ['Referrals made', d.referralsMade || 0, (d.lionsOn ? 'Screenings this month that did not pass, Lions Club included: ' : 'LDAH screenings this month that did not pass: ') + d.hearingRefer + ' hearing + ' + (d.visionRefer || 0) + ' vision, ' + (d.referredKids || 0) + ' children, ' + (d.referredKidsNH || 0) + ' Native Hawaiian' + (d.lionsOn ? '; Lions Club included' : '; Lions not included')],
       [],
-      ['Program-specific outcomes', d.manual.outcomes || '']
-    ];
+      ['Program-specific outcomes', d.manual.outcomes || ''],
+      [],
+      ['Screening summary by month (children)' + (d.lionsOn ? ', Lions Club included' : ', Lions not included')],
+      ['MONTH 2026-2027', 'TOTAL CHILDREN SCREENED', 'Native Hawaiian', 'Non-Native Hawaiian', 'Abnormal Screening', 'Abnormal Native Hawaiian', 'Normal NH Screening', 'Connected to Services', 'Received Education on Otitis Media', 'Referred for Medical Evaluation', 'If known, Was he/she diagnosed with Otitis Media by Provider?']
+    ].concat((d.monthSummary || []).map(function (m) {
+      return [_komMonthLabel(m.month), m.total, m.nh, m.total - m.nh, m.abnormal, m.abnormalNH, m.nh - m.abnormalNH, m.connected, m.otEdu == null ? '' : m.otEdu, m.abnormal, m.otDx == null ? '' : m.otDx];
+    }));
     var csv = rows.map(function(r) {
       return r.map(function(v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }).join(',');
     }).join('\r\n');
