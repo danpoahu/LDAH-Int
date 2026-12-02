@@ -6330,7 +6330,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.51-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.52-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -66851,6 +66851,16 @@ window.prExportCsv = function() {
   var _KOM_START = '2026-09';
   var _KOM_END   = '2027-07';
   var _komCache  = null;
+  /* Include Lions Club screenings switch (v155.54 / v156.52-STAGE, Daniel 2026-12-02).
+     Off = LDAH screenings only (the default). On = Lions screenings count too, and
+     the report says how many Lions children are Native Hawaiian and referred.
+     Remembered per browser. */
+  var _komLions = (function () { try { return localStorage.getItem('komLions') === '1'; } catch (e) { return false; } })();
+  window.cmsKomToggleLions = function (on) {
+    _komLions = !!on;
+    try { localStorage.setItem('komLions', on ? '1' : '0'); } catch (e) {}
+    window.cmsBuildKomReport();
+  };
 
   function _komIsKomDoc(d) {
     var list = (typeof window._grantList === 'function') ? window._grantList(d) : (d && d.grantProgram ? [d.grantProgram] : []);
@@ -67017,14 +67027,20 @@ window.prExportCsv = function() {
          report says exactly that. */
       var mStart = month + '-01';
       var mEnd = month + '-32';
-      var hearing = [], vision = [], hearingRefer = 0;
+      var hearing = [], vision = [], hearingRefer = 0, lionsKids = {};
       Object.keys(allContacts).forEach(function(id) {
         var c = allContacts[id];
         var arr = Array.isArray(c.screenings) ? c.screenings : [];
         arr.forEach(function(s) {
           var dt = _komScreeningDate(s);
           if (!dt || dt < mStart || dt > mEnd) return;
-          if (String(s.source || '') === 'lions-screening') return;   /* no Lions on the KOM report (Daniel 2026-12-01) */
+          var _isLions = String(s.source || '') === 'lions-screening';
+          if (_isLions && !_komLions) return;   /* Lions only when the switch is on (Daniel 2026-12-02) */
+          if (_isLions) {
+            var _lk = id + '|' + String(s.childName || '').toLowerCase().replace(/[^a-z]/g, '');
+            if (!lionsKids[_lk]) lionsKids[_lk] = { nh: _komScreenedChildNH(c, s.childName || '', s), refer: false };
+            if (String(s.outcome || '').toLowerCase() === 'refer') lionsKids[_lk].refer = true;
+          }
           var ty = String(s.screeningType || '').toLowerCase();
           if (ty === 'hearing') {
             var lionsRefer = String(s.outcome || '').toLowerCase() === 'refer';
@@ -67129,7 +67145,11 @@ window.prExportCsv = function() {
         if (mDoc.exists) manual = mDoc.data() || {};
       } catch (_) { manual = {}; }
 
+      var _lkList = Object.keys(lionsKids).map(function (k) { return lionsKids[k]; });
+      var lionsNH = _lkList.filter(function (x) { return x.nh; }).length;
+      var lionsNHRef = _lkList.filter(function (x) { return x.nh && x.refer; }).length;
       _komCache = {
+        lionsOn: _komLions, lionsKids: _lkList.length, lionsNH: lionsNH, lionsNHRef: lionsNHRef,
         month: month, monthEvents: monthEvents, byMonth: byMonth,
         served: served, nhServed: nhServed, hearing: hearing, vision: vision,
         hearingRefer: hearingRefer, trainingSessions: trainingSessions,
@@ -67201,21 +67221,22 @@ window.prExportCsv = function() {
 
     html += '<div style="' + card + '">'
       + '<div style="font-weight:700;font-size:.95rem;margin-bottom:4px;">Performance measures &mdash; ' + rsEscape(_komMonthLabel(d.month)) + '</div>'
+      + '<label style="display:inline-flex;align-items:center;gap:8px;margin:4px 0 10px;padding:6px 12px;border:1px solid #FCD34D;background:#FFFBEB;border-radius:8px;font-size:.84rem;font-weight:600;cursor:pointer;"><input type="checkbox" ' + (d.lionsOn ? 'checked' : '') + ' onchange="cmsKomToggleLions(this.checked)" style="width:16px;height:16px;cursor:pointer;"> Include Lions Club screenings</label>'
       + '<div style="font-size:.8rem;color:var(--text-soft);margin-bottom:12px;">The nine measures named in the agreement. The white boxes are typed in: nothing in the system records them yet, so they are stored against this month rather than guessed at.</div>'
       + '<table style="width:100%;border-collapse:collapse;"><thead><tr>'
       + '<th style="' + th + '">Measure</th><th style="' + th + 'text-align:right;">Count</th><th style="' + th + '">Where it comes from</th>'
       + '</tr></thead><tbody>';
 
-    html += auto('Participants served', d.served.length + (d.komKids || []).length, _pbFmt(d.served.length) + ' people who signed up to a Ke Ola Mamo event + ' + _pbFmt((d.komKids || []).length) + ' children screened at a Ke Ola Mamo screening event this month. Counted once each.');
-    html += auto('Native Hawaiian beneficiaries served', d.nhServed.length + (d.nhScreened || 0), _pbFmt(d.nhServed.length) + ' event participant' + (d.nhServed.length === 1 ? '' : 's') + ' (ethnicity Hawaiian/Part Hawaiian, or a child answered Yes to Native Hawaiian) + ' + _pbFmt(d.nhScreened || 0) + ' child' + (d.nhScreened === 1 ? '' : 'ren') + ' screened at a Ke Ola Mamo event whose screening form is marked Native Hawaiian, of whom ' + _pbFmt(d.nhReferred || 0) + ' ' + (d.nhReferred === 1 ? 'was' : 'were') + ' referred (hearing or vision screening not passed).');
+    html += auto('Participants served', d.served.length + (d.komKids || []).length + (d.lionsOn ? d.lionsKids : 0), _pbFmt(d.served.length) + ' people who signed up to a Ke Ola Mamo event + ' + _pbFmt((d.komKids || []).length) + ' children screened at a Ke Ola Mamo screening event this month' + (d.lionsOn ? ' + ' + _pbFmt(d.lionsKids) + ' children screened by the Lions Club this month' : '') + '. Counted once each.');
+    html += auto('Native Hawaiian beneficiaries served', d.nhServed.length + (d.nhScreened || 0) + (d.lionsOn ? d.lionsNH : 0), _pbFmt(d.nhServed.length) + ' event participant' + (d.nhServed.length === 1 ? '' : 's') + ' (ethnicity Hawaiian/Part Hawaiian, or a child answered Yes to Native Hawaiian) + ' + _pbFmt(d.nhScreened || 0) + ' child' + (d.nhScreened === 1 ? '' : 'ren') + ' screened at a Ke Ola Mamo event whose screening form is marked Native Hawaiian, of whom ' + _pbFmt(d.nhReferred || 0) + ' ' + (d.nhReferred === 1 ? 'was' : 'were') + ' referred (hearing or vision screening not passed).' + (d.lionsOn ? ' Lions Club: + ' + _pbFmt(d.lionsNH) + ' Native Hawaiian child' + (d.lionsNH === 1 ? '' : 'ren') + ' (marked Native Hawaiian on the family card), of whom ' + _pbFmt(d.lionsNHRef) + ' ' + (d.lionsNHRef === 1 ? 'was' : 'were') + ' referred.' : ''));
     html += manualRow('Outreach contacts completed', 'outreachContacts', 'No field records an outreach contact. Type the count from the event logs.');
     html += auto('Training sessions conducted', d.trainingSessions, 'Ke Ola Mamo events recorded at Tier 2 or Tier 3 this month.');
-    html += auto('Hearing screenings completed', d.hearing.length, 'Every hearing screening completed this month' + (d.vision.length ? ' (' + d.vision.length + ' vision screening' + (d.vision.length === 1 ? '' : 's') + ' also recorded, not counted here)' : '') + '. Screenings carry no grant tag, so this is not limited to Ke Ola Mamo events. Lions screenings are not included.');
+    html += auto('Hearing screenings completed', d.hearing.length, 'Every hearing screening completed this month' + (d.vision.length ? ' (' + d.vision.length + ' vision screening' + (d.vision.length === 1 ? '' : 's') + ' also recorded, not counted here)' : '') + '. Screenings carry no grant tag, so this is not limited to Ke Ola Mamo events.' + (d.lionsOn ? ' Lions Club hearing screenings are included.' : ' Lions screenings are not included.'));
     html += auto('Community events supported', d.monthEvents.length, d.monthEvents.length ? _komTypeBreakdown(d.monthEvents) : 'No event is tagged to Ke Ola Mamo this month.');
     html += manualRow('Ke Ola Mamo CHWs trained', 'chwsTrained', 'Nothing identifies a partner-agency trainee. Type the number of KOM Community Health Workers trained.');
-    html += auto('Participants requiring follow-up', d.followUp, 'Children whose hearing or vision screening this month was a refer or fail, each child once, Lions not included (' + _pbFmt(d.hearingRefer) + ' hearing, ' + _pbFmt(d.visionRefer || 0) + ' vision).' + (d.openFollowUps ? ' Not added: ' + d.openFollowUps + ' open follow-up task' + (d.openFollowUps === 1 ? '' : 's') + ' for event participants.' : ''));
+    html += auto('Participants requiring follow-up', d.followUp, 'Children whose hearing or vision screening this month was a refer or fail, each child once, ' + (d.lionsOn ? 'Lions Club included' : 'Lions not included') + ' (' + _pbFmt(d.hearingRefer) + ' hearing, ' + _pbFmt(d.visionRefer || 0) + ' vision).' + (d.openFollowUps ? ' Not added: ' + d.openFollowUps + ' open follow-up task' + (d.openFollowUps === 1 ? '' : 's') + ' for event participants.' : ''));
     /* v156.48-STAGE (Daniel 2026-12-01): automatic = every screening this month that did not pass. */
-    html += auto('Referrals made', d.referralsMade || 0, 'Every LDAH screening this month that did not pass (refer or fail): ' + _pbFmt(d.hearingRefer) + ' hearing + ' + _pbFmt(d.visionRefer || 0) + ' vision, for ' + _pbFmt(d.referredKids || 0) + ' child' + (d.referredKids === 1 ? '' : 'ren') + ', of whom ' + _pbFmt(d.referredKidsNH || 0) + ' ' + (d.referredKidsNH === 1 ? 'is' : 'are') + ' Native Hawaiian. Lions screenings are not included.');
+    html += auto('Referrals made', d.referralsMade || 0, (d.lionsOn ? 'Every screening this month that did not pass, Lions Club included (refer or fail): ' : 'Every LDAH screening this month that did not pass (refer or fail): ') + _pbFmt(d.hearingRefer) + ' hearing + ' + _pbFmt(d.visionRefer || 0) + ' vision, for ' + _pbFmt(d.referredKids || 0) + ' child' + (d.referredKids === 1 ? '' : 'ren') + ', of whom ' + _pbFmt(d.referredKidsNH || 0) + ' ' + (d.referredKidsNH === 1 ? 'is' : 'are') + ' Native Hawaiian.' + (d.lionsOn ? '' : ' Lions screenings are not included.'));
 
     html += '</tbody></table>';
     html += '<div style="margin-top:14px;">'
@@ -67332,15 +67353,15 @@ window.prExportCsv = function() {
       ['Generated', new Date().toLocaleString()],
       [],
       ['Measure', 'Count', 'Source'],
-      ['Participants served', d.served.length + (d.komKids || []).length, d.served.length + ' event sign-ups + ' + (d.komKids || []).length + ' children screened at Ke Ola Mamo events'],
-      ['Native Hawaiian beneficiaries served', d.nhServed.length + (d.nhScreened || 0), d.nhServed.length + ' event participants + ' + (d.nhScreened || 0) + ' children screened at Ke Ola Mamo events marked Native Hawaiian on the form, of whom ' + (d.nhReferred || 0) + ' were referred (hearing or vision screening not passed)'],
+      ['Participants served', d.served.length + (d.komKids || []).length + (d.lionsOn ? d.lionsKids : 0), d.served.length + ' event sign-ups + ' + (d.komKids || []).length + ' children screened at Ke Ola Mamo events' + (d.lionsOn ? ' + ' + d.lionsKids + ' children screened by the Lions Club' : '')],
+      ['Native Hawaiian beneficiaries served', d.nhServed.length + (d.nhScreened || 0) + (d.lionsOn ? d.lionsNH : 0), d.nhServed.length + ' event participants + ' + (d.nhScreened || 0) + ' children screened at Ke Ola Mamo events marked Native Hawaiian on the form, of whom ' + (d.nhReferred || 0) + ' were referred (hearing or vision screening not passed)' + (d.lionsOn ? '; Lions Club: ' + d.lionsNH + ' Native Hawaiian children, ' + d.lionsNHRef + ' referred' : '')],
       ['Outreach contacts completed', d.manual.outreachContacts != null ? d.manual.outreachContacts : '', 'Entered by staff'],
       ['Training sessions conducted', d.trainingSessions, 'Tier 2 / Tier 3 Ke Ola Mamo sessions'],
-      ['Hearing screenings completed', d.hearing.length, 'All LDAH hearing screenings this month (Lions not included)'],
+      ['Hearing screenings completed', d.hearing.length, (d.lionsOn ? 'All hearing screenings this month, Lions Club included' : 'All LDAH hearing screenings this month (Lions not included)')],
       ['Community events supported', d.monthEvents.length, 'Events tagged to the Ke Ola Mamo grant'],
       ['Ke Ola Mamo CHWs trained', d.manual.chwsTrained != null ? d.manual.chwsTrained : '', 'Entered by staff'],
-      ['Participants requiring follow-up', d.followUp, 'Children whose hearing or vision screening this month was a refer or fail (' + d.hearingRefer + ' hearing, ' + (d.visionRefer || 0) + ' vision), each child once, Lions not included'],
-      ['Referrals made', d.referralsMade || 0, 'LDAH screenings this month that did not pass: ' + d.hearingRefer + ' hearing + ' + (d.visionRefer || 0) + ' vision, ' + (d.referredKids || 0) + ' children, ' + (d.referredKidsNH || 0) + ' Native Hawaiian; Lions not included'],
+      ['Participants requiring follow-up', d.followUp, 'Children whose hearing or vision screening this month was a refer or fail (' + d.hearingRefer + ' hearing, ' + (d.visionRefer || 0) + ' vision), each child once, ' + (d.lionsOn ? 'Lions Club included' : 'Lions not included')],
+      ['Referrals made', d.referralsMade || 0, (d.lionsOn ? 'Screenings this month that did not pass, Lions Club included: ' : 'LDAH screenings this month that did not pass: ') + d.hearingRefer + ' hearing + ' + (d.visionRefer || 0) + ' vision, ' + (d.referredKids || 0) + ' children, ' + (d.referredKidsNH || 0) + ' Native Hawaiian' + (d.lionsOn ? '; Lions Club included' : '; Lions not included')],
       [],
       ['Program-specific outcomes', d.manual.outcomes || '']
     ];
