@@ -6330,7 +6330,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.54-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.55-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -6487,6 +6487,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
             <!-- Things to do today -->
             <div class="myday-sect">
               <h4 title="Your open tasks, most urgent first; anything due more than two weeks out is hidden for now">Things to do today <span class="count" id="myDayTodoCount">6</span></h4>
+              <button class="view-all" type="button" onclick="staffTodoOpen()" title="Send a to-do to a teammate. It goes on their Things to do today and is never counted in any report." style="margin-right:6px;">+ To-do for a teammate</button>
               <button class="view-all" type="button" onclick="document.querySelector('[data-section=interactions]').click()" title="Opens the Interactions screen, where you can see every task and not just today’s">View all my tasks &rarr;</button>
             </div>
             <div class="todos" id="myDayTodos" title="Click the little box on the left to tick a task done, or click the words to open the full task">
@@ -6631,6 +6632,18 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
             // immediately, revert it if the write fails. The row stays in place.
             window.myDayToggleDone = async function(check, id, step, eventId){
               if(!id) return;
+              /* Team to-do (v156.55-STAGE): lives in staffTodos, not interactions,
+                 so ticking it closes that record and nothing else. */
+              if(step==='staffTodo'){
+                var _sRow=check.parentElement; _sRow.classList.add('done'); check.style.pointerEvents='none';
+                try{
+                  var _me=window.currentUserData||{};
+                  await db.collection('staffTodos').doc(id).update({ status:'Closed', closedAt:firebase.firestore.FieldValue.serverTimestamp(),
+                    closedByUid:_me.uid||'', closedByName:_me.displayName||_me.email||'' });
+                }catch(e){ _sRow.classList.remove('done'); alert('Could not close this to-do: '+((e&&e.message)||'please try again')+'.'); }
+                finally{ check.style.pointerEvents=''; }
+                return;
+              }
               var row=check.parentElement;
               var nowDone=!row.classList.contains('done');
 
@@ -7914,6 +7927,83 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
               }
             };
 
+            /* ── Team to-dos (v156.55-STAGE, Daniel 2026-12-02) ─────────────────
+               One staff member gives another a to-do. It goes on the teammate's
+               Things to do today and nowhere else: it is stored in staffTodos, which
+               no report, count, 524B measure or contact card reads. */
+            var _stEsc=function(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');};
+            var _stToday=function(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
+            window.staffTodoOpen = async function(){
+              var old=document.getElementById('stTodoModal'); if(old) old.remove();
+              var wrap=document.createElement('div'); wrap.id='stTodoModal';
+              wrap.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px;';
+              wrap.innerHTML='<div style="background:#fff;color:#1c2a33;border-radius:14px;max-width:460px;width:100%;padding:20px 22px;box-shadow:0 20px 50px rgba(0,0,0,.3);font-size:.92rem;">'
+                +'<div style="font-weight:700;font-size:1.05rem;margin-bottom:2px;">To-do for a teammate</div>'
+                +'<div style="color:#64748B;font-size:.8rem;margin-bottom:14px;">Goes on their Things to do today. Not counted in any report.</div>'
+                +'<label style="display:block;font-weight:600;margin-bottom:4px;">To</label>'
+                +'<select id="stTo" style="width:100%;padding:8px;border:1px solid #CBD5E1;border-radius:8px;margin-bottom:12px;"><option value="">Loading staff…</option></select>'
+                +'<label style="display:block;font-weight:600;margin-bottom:4px;">What needs doing</label>'
+                +'<input id="stWhat" maxlength="200" placeholder="e.g. Call the Jones family back about the IEP date" style="width:100%;padding:8px;border:1px solid #CBD5E1;border-radius:8px;margin-bottom:12px;">'
+                +'<label style="display:block;font-weight:600;margin-bottom:4px;">Details <span style="font-weight:400;color:#64748B;">(optional)</span></label>'
+                +'<textarea id="stNotes" rows="3" maxlength="2000" style="width:100%;padding:8px;border:1px solid #CBD5E1;border-radius:8px;margin-bottom:12px;font-family:inherit;"></textarea>'
+                +'<div style="display:flex;gap:14px;align-items:flex-end;margin-bottom:16px;">'
+                +'<div><label style="display:block;font-weight:600;margin-bottom:4px;">Due</label><input type="date" id="stDue" value="'+_stToday()+'" style="padding:7px;border:1px solid #CBD5E1;border-radius:8px;"></div>'
+                +'<label style="display:flex;align-items:center;gap:6px;margin-bottom:8px;cursor:pointer;"><input type="checkbox" id="stUrgent"> Urgent</label></div>'
+                +'<div style="display:flex;justify-content:flex-end;gap:8px;"><button type="button" class="btn btn-ghost" onclick="document.getElementById(\'stTodoModal\').remove()">Cancel</button>'
+                +'<button type="button" class="btn btn-primary" id="stSend" onclick="staffTodoSave()">Send to-do</button></div></div>';
+              wrap.addEventListener('click',function(e){if(e.target===wrap)wrap.remove();});
+              document.body.appendChild(wrap);
+              try{
+                var me=window.currentUserData||{}, rs=await db.collection('userRoles').get(), opts=[];
+                rs.forEach(function(d){var x=d.data()||{}; if(x.isArchived===true||!x.displayName)return; opts.push({uid:d.id,name:String(x.displayName).trim(),me:d.id===me.uid});});
+                opts.sort(function(a,b){return a.name.localeCompare(b.name);});
+                document.getElementById('stTo').innerHTML='<option value="">Choose a teammate…</option>'+opts.map(function(o){return '<option value="'+_stEsc(o.uid)+'">'+_stEsc(o.name)+(o.me?' (me)':'')+'</option>';}).join('');
+              }catch(e){ document.getElementById('stTo').innerHTML='<option value="">Could not load staff</option>'; }
+              setTimeout(function(){var w=document.getElementById('stWhat'); if(w) w.focus();},50);
+            };
+            window.staffTodoSave = async function(){
+              var sel=document.getElementById('stTo'), what=(document.getElementById('stWhat').value||'').trim();
+              if(!sel.value){ _showToast('Choose who it is for.', '#B45309'); return; }
+              if(!what){ _showToast('Say what needs doing.', '#B45309'); return; }
+              var btn=document.getElementById('stSend'); btn.disabled=true; btn.textContent='Sending…';
+              var me=window.currentUserData||{}, toName=sel.options[sel.selectedIndex].text.replace(/ \(me\)$/,'');
+              try{
+                await db.collection('staffTodos').add({
+                  workflowStep:'staffTodo', interactionType:'Team to-do', channel:'Team',
+                  summary: what, notes: (document.getElementById('stNotes').value||'').trim(),
+                  followUpDate: document.getElementById('stDue').value || _stToday(),
+                  urgent: !!document.getElementById('stUrgent').checked,
+                  status:'Open', toUid: sel.value, toName: toName,
+                  fromUid: me.uid||'', fromName: me.displayName||me.email||'',
+                  contactName: 'from '+(me.displayName||me.email||'a teammate'),
+                  createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
+                document.getElementById('stTodoModal').remove();
+                _showToast('To-do sent to '+toName+'.', '#15803D');
+              }catch(e){ btn.disabled=false; btn.textContent='Send to-do'; _showToast('Not sent: '+((e&&e.message)||e), '#DC2626'); }
+            };
+            window.staffTodoView = function(id){
+              var d=(window._myDayDocs||{})[id]; if(!d) return;
+              var old=document.getElementById('stTodoModal'); if(old) old.remove();
+              var wrap=document.createElement('div'); wrap.id='stTodoModal';
+              wrap.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px;';
+              wrap.innerHTML='<div style="background:#fff;color:#1c2a33;border-radius:14px;max-width:460px;width:100%;padding:20px 22px;box-shadow:0 20px 50px rgba(0,0,0,.3);font-size:.92rem;">'
+                +'<div style="color:#64748B;font-size:.78rem;margin-bottom:4px;">Team to-do '+_stEsc(d.contactName||'')+' · due '+_stEsc(d.followUpDate||'')+(d.urgent?' · <b style="color:#DC2626;">URGENT</b>':'')+'</div>'
+                +'<div style="font-weight:700;font-size:1.05rem;margin-bottom:10px;">'+_stEsc(d.summary||'')+'</div>'
+                +(d.notes?'<div style="white-space:pre-wrap;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:10px;margin-bottom:14px;">'+_stEsc(d.notes)+'</div>':'')
+                +'<div style="display:flex;justify-content:flex-end;gap:8px;"><button type="button" class="btn btn-ghost" onclick="document.getElementById(\'stTodoModal\').remove()">Close</button>'
+                +'<button type="button" class="btn btn-primary" onclick="staffTodoDone(\''+_stEsc(id)+'\')">Mark done</button></div></div>';
+              wrap.addEventListener('click',function(e){if(e.target===wrap)wrap.remove();});
+              document.body.appendChild(wrap);
+            };
+            window.staffTodoDone = async function(id){
+              var me=window.currentUserData||{};
+              try{
+                await db.collection('staffTodos').doc(id).update({ status:'Closed', closedAt:firebase.firestore.FieldValue.serverTimestamp(), closedByUid:me.uid||'', closedByName:me.displayName||me.email||'' });
+                var m=document.getElementById('stTodoModal'); if(m) m.remove();
+                _showToast('Done.', '#15803D');
+              }catch(e){ _showToast('Could not close it: '+((e&&e.message)||e), '#DC2626'); }
+            };
             window.loadMyDay = async function(){
               var u=window._myDayViewAs||window.currentUserData||{};
               if(window.myDayRenderIslandBar)try{window.myDayRenderIslandBar();}catch(_){}
@@ -7934,6 +8024,10 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
               if(window._myDayTasksUnsub){try{window._myDayTasksUnsub();}catch(_){}window._myDayTasksUnsub=null;}
               window._renderMyDayTasks=function(snap){
                 window._myDayLastSnap=snap; // re-rendered by the Super Partner island chips (v151.0)
+                /* Team to-dos (v156.55-STAGE) ride along with the interactions, from
+                   their own collection, so they are listed here and nowhere else. */
+                var _ixSnap=snap,_stDocs=window._myDayStaffTodoDocs||[];
+                snap={forEach:function(fn){_ixSnap.forEach(fn);_stDocs.forEach(fn);}};
                 var tk=todayKey(),wk=addDays(tk,7),hz=addDays(tk,14);
                 var overdue=0,today=0,week=0,done=0,list=[];
                 snap.forEach(function(doc){
@@ -8319,7 +8413,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
                         actionBtn='<button class="btn" style="font-size:.72rem;padding:5px 11px;background:#15803D;color:#fff;border:none;border-radius:6px;cursor:pointer;margin-top:7px;font-weight:600;align-self:flex-start;" onclick="event.stopPropagation();window.open('+_jsArg(String(d.actionUrl))+',\'_blank\',\'noopener\')">'+esc(d.actionLabel||'Open')+' &rarr;</button>';
                       if(r.bucket!=='done'&&(d.workflowStep==='training'||d.workflowStep==='trainingReview')&&!actionBtn)
                         actionBtn='<button class="btn" style="font-size:.72rem;padding:5px 11px;background:#0891B2;color:#fff;border:none;border-radius:6px;cursor:pointer;margin-top:7px;font-weight:600;align-self:flex-start;" onclick="event.stopPropagation();wnLaunchTraining('+_jsArg(d.trainingCardId||'')+')">Launch training</button>';
-                      return '<div class="'+m.cls+'" onclick="viewInteraction(\''+d._id+'\')">'
+                      return '<div class="'+m.cls+'" onclick="'+(d.workflowStep==='staffTodo'?'staffTodoView':'viewInteraction')+'(\''+d._id+'\')">'
                         +'<div class="check" onclick="event.stopPropagation();myDayToggleDone(this,\''+d._id+'\',\''+_attrJsArg(d.workflowStep||'')+'\',\''+_attrJsArg(d.workflowEventId||'')+'\')"></div>'
                         +'<div class="meta"><div class="ttl">'+esc(d.summary||'(no summary)')+person+'</div>'
                         +'<div class="sub">'+(sub.join(' · ')||'—')+'</div>'+actionBtn
@@ -8363,11 +8457,20 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
                 window._myDayTodoN=list.length;window._myDayApplyUpdatesRule();
               };
               var _allPip=window._myDayIsAllPip&&window._myDayIsAllPip();
+              /* Team to-dos for this person (v156.55-STAGE), live. Re-renders the
+                 list with the last interactions snapshot when one arrives. */
+              if(window._myDayStaffTodoUnsub){try{window._myDayStaffTodoUnsub();}catch(_){}window._myDayStaffTodoUnsub=null;}
+              window._myDayStaffTodoDocs=[];window._myDayIxSnap=null;
+              if(u.uid&&!_allPip){
+                window._myDayStaffTodoUnsub=db.collection('staffTodos').where('toUid','==',u.uid).where('status','==','Open')
+                  .onSnapshot(function(s){window._myDayStaffTodoDocs=s.docs;if(window._myDayIxSnap){try{window._renderMyDayTasks(window._myDayIxSnap);}catch(_e){}}},
+                    function(e){console.warn('team to-dos:',e&&e.message);});
+              }
               if(u.uid||_allPip){
                 window._myDayTasksUnsub=(_allPip
                   ? db.collection('interactions').where('status','==','Open')
                   : db.collection('interactions').where('ownerUid','==',u.uid).where('status','==','Open'))
-                  .onSnapshot(function(snap){try{window._renderMyDayTasks(snap);}catch(_e){console.warn('loadMyDay render:',_e&&_e.message);}},
+                  .onSnapshot(function(snap){window._myDayIxSnap=snap;try{window._renderMyDayTasks(snap);}catch(_e){console.warn('loadMyDay render:',_e&&_e.message);}},
                     function(e){
                       ['myDayOverdueN','myDayTodayN','myDayWeekN'].forEach(function(id){setText(id,'—');});var _oc1=document.getElementById('myDayOverdueChip');if(_oc1)_oc1.classList.remove('blink');
                       empty('myDayTodos','Could not load your tasks.');
