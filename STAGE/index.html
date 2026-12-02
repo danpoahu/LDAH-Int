@@ -6330,7 +6330,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.55-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.56-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -6635,13 +6635,9 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
               /* Team to-do (v156.55-STAGE): lives in staffTodos, not interactions,
                  so ticking it closes that record and nothing else. */
               if(step==='staffTodo'){
-                var _sRow=check.parentElement; _sRow.classList.add('done'); check.style.pointerEvents='none';
-                try{
-                  var _me=window.currentUserData||{};
-                  await db.collection('staffTodos').doc(id).update({ status:'Closed', closedAt:firebase.firestore.FieldValue.serverTimestamp(),
-                    closedByUid:_me.uid||'', closedByName:_me.displayName||_me.email||'' });
-                }catch(e){ _sRow.classList.remove('done'); alert('Could not close this to-do: '+((e&&e.message)||'please try again')+'.'); }
-                finally{ check.style.pointerEvents=''; }
+                /* Ticking the box = thumbs up (the sender is told); a reply is just closed. */
+                check.parentElement.classList.add('done');
+                await window.staffTodoDone(id);
                 return;
               }
               var row=check.parentElement;
@@ -7992,18 +7988,40 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
                 +'<div style="font-weight:700;font-size:1.05rem;margin-bottom:10px;">'+_stEsc(d.summary||'')+'</div>'
                 +(d.notes?'<div style="white-space:pre-wrap;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:10px;margin-bottom:14px;">'+_stEsc(d.notes)+'</div>':'')
                 +'<div style="display:flex;justify-content:flex-end;gap:8px;"><button type="button" class="btn btn-ghost" onclick="document.getElementById(\'stTodoModal\').remove()">Close</button>'
-                +'<button type="button" class="btn btn-primary" onclick="staffTodoDone(\''+_stEsc(id)+'\')">Mark done</button></div></div>';
+                +(d.isReply
+                  ? '<button type="button" class="btn btn-primary" onclick="staffTodoAnswer(\''+_stEsc(id)+'\',\'ok\')">OK, got it</button>'
+                  : '<button type="button" class="btn" style="background:#DC2626;color:#fff;border:none;" onclick="staffTodoAnswer(\''+_stEsc(id)+'\',\'down\')">&#128078; Can\'t do it</button>'
+                    +'<button type="button" class="btn" style="background:#15803D;color:#fff;border:none;" onclick="staffTodoAnswer(\''+_stEsc(id)+'\',\'up\')">&#128077; Done</button>')
+                +'</div></div>';
               wrap.addEventListener('click',function(e){if(e.target===wrap)wrap.remove();});
               document.body.appendChild(wrap);
             };
-            window.staffTodoDone = async function(id){
-              var me=window.currentUserData||{};
+            /* Thumbs up / down (2026-12-02, Daniel): the answer closes the to-do and
+               lets the sender know with a short to-do back on THEIR My Day
+               (thumbs down is urgent and carries the reason). A reply is just
+               closed with "OK, got it" and sends nothing back. */
+            window.staffTodoAnswer = async function(id, ans){
+              var d=(window._myDayDocs||{})[id]||{}, me=window.currentUserData||{}, myName=me.displayName||me.email||'A teammate';
+              var why='';
+              if(ans==='down'){ var _p=prompt('Why can\'t you do it? (optional, the sender will see this)',''); if(_p===null) return; why=_p; }
               try{
-                await db.collection('staffTodos').doc(id).update({ status:'Closed', closedAt:firebase.firestore.FieldValue.serverTimestamp(), closedByUid:me.uid||'', closedByName:me.displayName||me.email||'' });
+                await db.collection('staffTodos').doc(id).update({ status:'Closed', answer:ans, answerNote:why.trim(),
+                  closedAt:firebase.firestore.FieldValue.serverTimestamp(), closedByUid:me.uid||'', closedByName:myName });
+                if(ans!=='ok' && !d.isReply && d.fromUid && d.fromUid!==me.uid){
+                  await db.collection('staffTodos').add({
+                    workflowStep:'staffTodo', interactionType:'Team to-do', channel:'Team', isReply:true, replyToId:id,
+                    summary:(ans==='up'?'\uD83D\uDC4D '+myName+' did it: ':'\uD83D\uDC4E '+myName+' can\'t do it: ')+(d.summary||''),
+                    notes: why.trim() ? ('Reason: '+why.trim()) : '',
+                    followUpDate:_stToday(), urgent: ans==='down', status:'Open',
+                    toUid:d.fromUid, toName:d.fromName||'', fromUid:me.uid||'', fromName:myName,
+                    contactName:'from '+myName, createdAt:firebase.firestore.FieldValue.serverTimestamp()
+                  });
+                }
                 var m=document.getElementById('stTodoModal'); if(m) m.remove();
-                _showToast('Done.', '#15803D');
-              }catch(e){ _showToast('Could not close it: '+((e&&e.message)||e), '#DC2626'); }
+                _showToast(ans==='ok'?'Closed.':(ans==='up'?'Done. '+(d.fromName||'The sender')+' will see a thumbs up.':'Sent back to '+(d.fromName||'the sender')+'.'), ans==='down'?'#B45309':'#15803D');
+              }catch(e){ _showToast('Could not save: '+((e&&e.message)||e), '#DC2626'); }
             };
+            window.staffTodoDone = function(id){ return window.staffTodoAnswer(id, ((window._myDayDocs||{})[id]||{}).isReply ? 'ok' : 'up'); };
             window.loadMyDay = async function(){
               var u=window._myDayViewAs||window.currentUserData||{};
               if(window.myDayRenderIslandBar)try{window.myDayRenderIslandBar();}catch(_){}
