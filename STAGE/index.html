@@ -6330,7 +6330,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.58-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.59-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -8006,10 +8006,10 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
               try{
                 await db.collection('staffTodos').doc(id).update({ status:'Closed', answer:ans, answerNote:why.trim(),
                   closedAt:firebase.firestore.FieldValue.serverTimestamp(), closedByUid:me.uid||'', closedByName:myName });
-                if(ans!=='ok' && !d.isReply && d.fromUid && d.fromUid!==me.uid){
+                if(ans!=='ok' && !d.acknowledged && !d.isReply && d.fromUid && d.fromUid!==me.uid){
                   await db.collection('staffTodos').add({
                     workflowStep:'staffTodo', interactionType:'Team to-do', channel:'Team', isReply:true, replyToId:id,
-                    summary:(ans==='up'?'\uD83D\uDC4D '+myName+' acknowledged: ':'\uD83D\uDC4E '+myName+' can\'t do it: ')+(d.summary||''),
+                    summary:(ans==='up'?'\uD83D\uDC4D '+myName+' acknowledged and closed: ':'\uD83D\uDC4E '+myName+' can\'t do it: ')+(d.summary||''),
                     notes: why.trim() ? ('Reason: '+why.trim()) : '',
                     followUpDate:_stToday(), urgent: ans==='down', status:'Open',
                     toUid:d.fromUid, toName:d.fromName||'', fromUid:me.uid||'', fromName:myName,
@@ -8017,7 +8017,28 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
                   });
                 }
                 var m=document.getElementById('stTodoModal'); if(m) m.remove();
-                _showToast(ans==='ok'?'Closed.':(ans==='up'?'Acknowledged. '+(d.fromName||'The sender')+' will see a thumbs up.':'Sent back to '+(d.fromName||'the sender')+'.'), ans==='down'?'#B45309':'#15803D');
+                _showToast(ans==='ok'?'Closed.':(ans==='up'?(d.acknowledged?'Closed.':'Closed. '+(d.fromName||'The sender')+' will see a thumbs up.'):'Sent back to '+(d.fromName||'the sender')+'.'), ans==='down'?'#B45309':'#15803D');
+              }catch(e){ _showToast('Could not save: '+((e&&e.message)||e), '#DC2626'); }
+            };
+            /* Acknowledged (2026-12-02, Daniel): tells the sender and keeps the to-do
+               on the list (marked Acknowledged) until the box is ticked. */
+            window._staffTodoTellSender = async function(d, me, myName, id){
+              if(d.isReply || !d.fromUid || d.fromUid===me.uid) return;
+              await db.collection('staffTodos').add({
+                workflowStep:'staffTodo', interactionType:'Team to-do', channel:'Team', isReply:true, replyToId:id,
+                summary:'\uD83D\uDC4D '+myName+' acknowledged: '+(d.summary||''), notes:'',
+                followUpDate:_stToday(), urgent:false, status:'Open',
+                toUid:d.fromUid, toName:d.fromName||'', fromUid:me.uid||'', fromName:myName,
+                contactName:'from '+myName, createdAt:firebase.firestore.FieldValue.serverTimestamp()
+              });
+            };
+            window.staffTodoAck = async function(id){
+              var d=(window._myDayDocs||{})[id]||{}, me=window.currentUserData||{}, myName=me.displayName||me.email||'A teammate';
+              if(d.acknowledged) return;
+              try{
+                await db.collection('staffTodos').doc(id).update({ acknowledged:true, acknowledgedAt:firebase.firestore.FieldValue.serverTimestamp(), acknowledgedByName:myName });
+                await window._staffTodoTellSender(d, me, myName, id);
+                _showToast('Acknowledged. '+(d.fromName||'The sender')+' will see a thumbs up. Tick the box when it is done.', '#15803D');
               }catch(e){ _showToast('Could not save: '+((e&&e.message)||e), '#DC2626'); }
             };
             window.staffTodoDone = function(id){ return window.staffTodoAnswer(id, ((window._myDayDocs||{})[id]||{}).isReply ? 'ok' : 'up'); };
@@ -8432,7 +8453,11 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
                          details shown under the title; no pop-up. A reply gets "OK, got it". */
                       if(r.bucket!=='done'&&d.workflowStep==='staffTodo'&&!actionBtn)
                         actionBtn=(d.notes?'<div style="white-space:pre-wrap;font-size:.8rem;color:#475569;margin-top:5px;">'+esc(d.notes)+'</div>':'')
-                          +'<button class="btn" style="font-size:.72rem;padding:5px 11px;background:#15803D;color:#fff;border:none;border-radius:6px;cursor:pointer;margin-top:7px;font-weight:600;align-self:flex-start;" onclick="event.stopPropagation();this.disabled=true;staffTodoDone('+_jsArg(d._id)+')">'+(d.isReply?'OK, got it':'&#128077; Acknowledged')+'</button>';
+                          +(d.isReply
+                            ? '<button class="btn" style="font-size:.72rem;padding:5px 11px;background:#15803D;color:#fff;border:none;border-radius:6px;cursor:pointer;margin-top:7px;font-weight:600;align-self:flex-start;" onclick="event.stopPropagation();this.disabled=true;staffTodoDone('+_jsArg(d._id)+')">OK, got it</button>'
+                            : d.acknowledged
+                              ? '<span style="display:inline-block;margin-top:7px;font-size:.72rem;font-weight:700;color:#15803D;background:#DCFCE7;border-radius:999px;padding:3px 10px;align-self:flex-start;">&#128077; Acknowledged &middot; tick the box when it is done</span>'
+                              : '<button class="btn" style="font-size:.72rem;padding:5px 11px;background:#15803D;color:#fff;border:none;border-radius:6px;cursor:pointer;margin-top:7px;font-weight:600;align-self:flex-start;" onclick="event.stopPropagation();this.disabled=true;staffTodoAck('+_jsArg(d._id)+')">&#128077; Acknowledged</button>');
                       if(r.bucket!=='done'&&(d.workflowStep==='training'||d.workflowStep==='trainingReview')&&!actionBtn)
                         actionBtn='<button class="btn" style="font-size:.72rem;padding:5px 11px;background:#0891B2;color:#fff;border:none;border-radius:6px;cursor:pointer;margin-top:7px;font-weight:600;align-self:flex-start;" onclick="event.stopPropagation();wnLaunchTraining('+_jsArg(d.trainingCardId||'')+')">Launch training</button>';
                       return '<div class="'+m.cls+'"'+(d.workflowStep==='staffTodo'?'':' onclick="viewInteraction(\''+d._id+'\')"')+'>'
