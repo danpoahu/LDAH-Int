@@ -49,6 +49,11 @@
   .cso-card button{width:100%;margin-top:18px;padding:14px;border:0;border-radius:12px;background:#1a3c6e;color:#fff;font:700 17px Outfit,sans-serif;}
   .cso-card button:disabled{opacity:.6;}
   .cso-err{color:#B91C1C;font-weight:600;margin-top:10px;display:none;font-size:15px;}
+  /* Turn-on-notifications pill (phone app only). */
+  #pushPill{display:none;position:fixed;left:50%;transform:translateX(-50%);top:calc(60px + env(safe-area-inset-top));z-index:9999;
+    background:#F97316;color:#fff;border:0;border-radius:999px;padding:10px 16px 10px 14px;font:700 15px Outfit,sans-serif;
+    box-shadow:0 6px 18px rgba(0,0,0,.2);align-items:center;gap:10px;white-space:nowrap;}
+  #pushPill span.x{opacity:.85;font-weight:400;padding-left:6px;border-left:1px solid rgba(255,255,255,.5);}
   .cso-tip{margin:16px auto 0;max-width:380px;font-size:13.5px;color:#64748B;text-align:center;line-height:1.45;}
 </style></head><body>
   <div id="chatSignedOut">
@@ -66,6 +71,7 @@
     <p class="cso-tip">On iPhone: tap Share, then <b>Add to Home Screen</b>, to keep LDAH Chat as an app. You stay signed in.</p>
   </div>
   <div id="chatMount"></div>
+  <button id="pushPill" type="button"><span class="t">🔔 Turn on notifications</span><span class="x" id="pushPillX" aria-label="Not now">✕</span></button>
 
   <!-- Screen share viewer overlay — required by rtc-screenshare.js -->
   <div class="screenshare-overlay" id="screenshareOverlay">
@@ -154,7 +160,46 @@
         }
       }, 5 * 60 * 1000);
       LDAHChat.mount(document.getElementById('chatMount'), { mode: 'window' });
+      if (window._chatPushInit) window._chatPushInit(user);
     });
   });
+</script>
+<script>
+/* Phone notifications (2026-12-03). Only in the installed home-screen app, where iOS allows push.
+   The tap on the pill is the user gesture iOS needs before asking for permission. */
+(function () {
+  var VAPID = 'BF_SPhFfkuL0PRpGH7eGrePsIt-STvF9AeNQgIuYO3S2vZr2ADK_9pFbGEiiE0ZO2iymvly4B4bWWZrVYdjiwbI';
+  var FN = 'https://us-central1-ldah-932d5.cloudfunctions.net/saveChatPushSub';
+  var standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  var ok = standalone && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && VAPID.indexOf('__') !== 0;
+  function b64(s) { var p = '='.repeat((4 - s.length % 4) % 4), r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')), a = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) a[i] = r.charCodeAt(i); return a; }
+  function save(user, sub) {
+    return user.getIdToken().then(function (tok) {
+      return fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+        body: JSON.stringify({ data: { subscription: sub.toJSON(), page: location.origin + location.pathname, ua: navigator.userAgent } }) });
+    });
+  }
+  function getReg() { return navigator.serviceWorker.register('chat-sw.js'); }
+  window._chatPushInit = function (user) {
+    if (!ok) return;
+    var pill = document.getElementById('pushPill');
+    getReg().then(function (reg) { return reg.pushManager.getSubscription().then(function (sub) {
+      if (sub && Notification.permission === 'granted') { save(user, sub).catch(function(){}); return; }   // keep it fresh
+      try { if (localStorage.getItem('chatPushDismissed') === '1') return; } catch (e) {}
+      if (Notification.permission === 'denied') return;
+      pill.style.display = 'inline-flex';
+    }); }).catch(function (e) { console.warn('chat push setup:', e && e.message); });
+    document.getElementById('pushPillX').onclick = function (ev) { ev.stopPropagation(); pill.style.display = 'none'; try { localStorage.setItem('chatPushDismissed', '1'); } catch (e) {} };
+    pill.onclick = function () {
+      pill.querySelector('.t').textContent = 'Turning on...';
+      Notification.requestPermission().then(function (perm) {
+        if (perm !== 'granted') { pill.style.display = 'none'; return; }
+        return getReg().then(function (reg) { return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(VAPID) }); })
+          .then(function (sub) { return save(user, sub); })
+          .then(function (r) { if (!r.ok) throw new Error('save ' + r.status); pill.querySelector('.t').textContent = '🔔 Notifications on'; setTimeout(function () { pill.style.display = 'none'; }, 2000); });
+      }).catch(function (e) { pill.querySelector('.t').textContent = 'Could not turn on. Tap to retry'; console.warn('chat push:', e && e.message); });
+    };
+  };
+})();
 </script>
 </body></html>
