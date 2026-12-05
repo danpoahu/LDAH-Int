@@ -6336,7 +6336,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.74-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.75-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -8334,6 +8334,11 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
                          Function; the bad address is shown, and the three things
                          needed to fix it are one click each. Ticking the circle
                          closes it as usual. */
+                      /* Clean-up task from the Missing Phone & Email report (Daniel 12-05). */
+                      if(r.bucket!=='done'&&d.workflowStep==='fixContactDetails'&&d.contactId&&!actionBtn){
+                        actionBtn='<div class="sub" style="margin-top:6px;color:#991B1B;">'+esc(d.fixReason||'No working phone or email')+'</div>'
+                          +'<button class="btn" style="font-size:.72rem;padding:5px 11px;background:#2563EB;color:#fff;border:none;border-radius:6px;cursor:pointer;margin-top:7px;font-weight:600;align-self:flex-start;" onclick="event.stopPropagation();myDayOpenContact('+_jsArg(d._id)+')">Open contact card &rarr;</button>';
+                      }
                       if(r.bucket!=='done'&&d.workflowStep==='fixFamilyEmail'&&!actionBtn){
                         var _ffB='font-size:.72rem;padding:5px 11px;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600;text-decoration:none;display:inline-block;';
                         actionBtn='<div class="sub" style="margin-top:6px;color:#991B1B;">Email on file: <b>'+esc(d.badEmail||'(blank)')+'</b>'+(d.emailFixReason?' &middot; '+esc(d.emailFixReason):'')+'</div>'
@@ -66967,6 +66972,13 @@ window.prExportCsv = function() {
     if (body) body.innerHTML = '<div style="padding:24px;color:var(--text-soft);text-align:center;background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-soft);">Loading contacts&hellip;</div>';
     try {
       var snap = await db.collection('contacts').get();
+      /* Who can get a clean-up task: an active staff login matching the card's
+         createdBy uid. Imports, the kiosk and people who have left get none.
+         Open clean-up tasks are read so a card is not sent twice. */
+      var _mcRoles = {}, _mcOpen = {};
+      try { (await db.collection('userRoles').get()).forEach(function(d) { var u = d.data() || {}; if (u.isArchived !== true && u.displayName) _mcRoles[d.id] = u; }); } catch (e) {}
+      try { (await db.collection('interactions').where('workflowStep', '==', 'fixContactDetails').get()).forEach(function(d) { var t = d.data() || {}; if (t.status !== 'Closed' && t.contactId) _mcOpen[t.contactId] = t.owner || 'someone'; }); } catch (e) {}
+      window._mcRoles = _mcRoles;
       var docs = [];
       /* v150.44 — a fake or broken phone/email is as unreachable as a blank one.
          Daniel 2026-09-24: quick-adds were going in with 123456789 and similar,
@@ -67010,8 +67022,15 @@ window.prExportCsv = function() {
       }
       var th = 'text-align:left;padding:8px 10px;font-size:.74rem;text-transform:uppercase;letter-spacing:.04em;color:#475569;border-bottom:2px solid #E2E8F0;background:#F8FAFC;';
       var td = 'padding:8px 10px;border-bottom:1px solid #F1F5F9;font-size:.86rem;vertical-align:top;';
-      var html = '<div style="background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-soft);overflow-x:auto;">'
+      window._mcDocs = {};
+      /* Clean-up tasks (v156.75-STAGE, Daniel 12-05): tick rows, press the button,
+         and the person in "Added by" gets one task per card to fix it. */
+      var html = '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">'
+        + '<button class="btn btn-primary" id="mcSendBtn" disabled onclick="mcSendCleanupTasks(this)" style="font-size:.85rem;">Send clean-up tasks</button>'
+        + '<span style="font-size:.82rem;color:var(--text-soft);">Tick the cards to fix. The person in Added by gets a task, due in a week, with a button to open the card.</span></div>'
+        + '<div style="background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-soft);overflow-x:auto;">'
         + '<table style="width:100%;border-collapse:collapse;"><thead><tr>'
+        + '<th style="' + th + 'width:28px;"><input type="checkbox" id="mcAll" title="Tick every card that can be sent" onchange="mcTickAll(this.checked)"></th>'
         + '<th style="' + th + '">Name</th><th style="' + th + '">Why it is listed</th><th style="' + th + '">Type</th><th style="' + th + '">Island</th>'
         + '<th style="' + th + '">Added</th><th style="' + th + '">Added by</th><th style="' + th + '">Source</th>'
         + '</tr></thead><tbody>';
@@ -67019,9 +67038,15 @@ window.prExportCsv = function() {
         var nm = c.displayName || [c.firstName, c.lastName].filter(Boolean).join(' ') || '(no name)';
         var id = /^[A-Za-z0-9_-]+$/.test(c._id) ? c._id : '';
         var added = ms(c.createdAt) ? new Date(ms(c.createdAt)).toLocaleDateString() : '\u2014';
+        var _ro = _mcRoles[c.createdBy] || null, _sent = _mcOpen[c._id];
+        if (id) window._mcDocs[id] = { name: nm, why: c._why, uid: _ro ? c.createdBy : '', owner: _ro ? _ro.displayName : '', role: _ro || null };
+        var _cb = _sent ? '<span title="A clean-up task is already open for ' + rsEscape(_sent) + '" style="color:#15803D;font-weight:800;">&#10003;</span>'
+          : (_ro && id ? '<input type="checkbox" class="mc-cb" value="' + id + '" onchange="mcTickChanged()" title="Send ' + rsEscape(_ro.displayName) + ' a task to fix this card">'
+            : '<input type="checkbox" disabled title="No one to send it to: this card was imported or added by someone no longer here">');
         html += '<tr>'
+          + '<td style="' + td + '">' + _cb + '</td>'
           + '<td style="' + td + '"><a href="#" onclick="event.preventDefault();openContactDetail(\'' + id + '\')" style="color:#0E7490;font-weight:600;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;">' + rsEscape(nm) + '</a></td>'
-          + '<td style="' + td + 'color:' + (c._why === 'No phone or email' ? 'var(--text-soft)' : '#B45309;font-weight:600') + ';">' + rsEscape(c._why) + '</td>'
+          + '<td style="' + td + 'color:' + (c._why === 'No phone or email' ? 'var(--text-soft)' : '#B45309;font-weight:600') + ';">' + rsEscape(c._why) + (_sent ? '<div style="color:#15803D;font-size:.76rem;font-weight:600;">Task sent to ' + rsEscape(_sent) + '</div>' : '') + '</td>'
           + '<td style="' + td + '">' + rsEscape(c.type || '\u2014') + '</td>'
           + '<td style="' + td + '">' + rsEscape(c.partnerIsland || c.island || '\u2014') + '</td>'
           + '<td style="' + td + 'white-space:nowrap;">' + rsEscape(added) + '</td>'
@@ -67035,6 +67060,37 @@ window.prExportCsv = function() {
     }
   };
   window.cmsCloseMissingContactReport = function() { _cmsShowOnlyReport(null); };
+  window.mcTickAll = function(on) { document.querySelectorAll('#mcBody .mc-cb').forEach(function(cb) { cb.checked = on; }); mcTickChanged(); };
+  window.mcTickChanged = function() {
+    var n = document.querySelectorAll('#mcBody .mc-cb:checked').length, b = document.getElementById('mcSendBtn');
+    if (b) { b.disabled = !n; b.textContent = n ? 'Send ' + n + ' clean-up task' + (n === 1 ? '' : 's') : 'Send clean-up tasks'; }
+  };
+  window.mcSendCleanupTasks = async function(btn) {
+    var ids = Array.prototype.map.call(document.querySelectorAll('#mcBody .mc-cb:checked'), function(cb) { return cb.value; })
+      .filter(function(id) { return window._mcDocs[id] && window._mcDocs[id].uid; });
+    if (!ids.length) return;
+    var per = {};
+    ids.forEach(function(id) { var o = window._mcDocs[id].owner; per[o] = (per[o] || 0) + 1; });
+    if (!confirm('Send ' + ids.length + ' clean-up task' + (ids.length === 1 ? '' : 's') + ', one per card, due in a week?\n\n'
+      + Object.keys(per).map(function(o) { return o + ': ' + per[o]; }).join('\n'))) return;
+    btn.disabled = true; btn.textContent = 'Sending\u2026';
+    var me = window.currentUserData || {}, FV = firebase.firestore.FieldValue;
+    var t = new Date(); t.setDate(t.getDate() + 7);
+    var due = t.toLocaleDateString('en-CA', { timeZone: 'Pacific/Honolulu' }), made = 0;
+    for (var i = 0; i < ids.length; i++) {
+      var r = window._mcDocs[ids[i]];
+      var doc = { channel: 'Internal', interactionType: 'Data Fix', contactId: ids[i], contactName: r.name,
+        summary: 'Fix contact details: ' + r.name,
+        notes: 'This card has no working way to reach the family: ' + r.why + '.\n\nOpen the contact card and add a real phone number or email. If you cannot find one, add a note to the card saying what you tried, then close this task.',
+        fixReason: r.why, followUpDate: due, status: 'Open', isDraft: false, owner: r.owner, ownerUid: r.uid, workflowStep: 'fixContactDetails',
+        createdAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp(), createdBy: me.uid || '', createdByName: me.displayName || '' };
+      if (r.role && (r.role.role === 'partner' || r.role.role === 'superPartner') && r.role.location) doc.partnerIsland = r.role.location;
+      try { await db.collection('interactions').add(doc); made++; } catch (e) { console.warn('clean-up task:', e && e.message); }
+    }
+    if (window.auditLog) window.auditLog('Missing Phone & Email clean-up tasks sent', made + ' task(s): ' + Object.keys(per).map(function(o) { return o + ' ' + per[o]; }).join('; '));
+    _showToast(made + ' clean-up task' + (made === 1 ? '' : 's') + ' sent, due ' + due + '.', made === ids.length ? '#15803D' : '#B45309');
+    cmsBuildMissingContactReport();
+  };
 
   /* ══════════════════════════════════════════════════════════════════════
      DEVICES & SCREENS  (v152.14-STAGE, Daniel 2026-10-03)
