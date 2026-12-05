@@ -6297,7 +6297,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.65</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.66</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -66762,11 +66762,61 @@ window.prExportCsv = function() {
           otEdu: (typeof mm.otitisEducation === 'number') ? mm.otitisEducation : null,
           otDx: (typeof mm.otitisDiagnosed === 'number') ? mm.otitisDiagnosed : null };
       });
+      /* Monthly report tab, Rosie's template (Daniel 2026-12-04): each performance
+         measure for every month of the term, counted the same way as the
+         dashboard above counts the open month. */
+      var perMonth = {};
+      _komMonthList().forEach(function (k) { perMonth[k] = { events: (byMonth[k] || []).length, signups: {}, kids: {}, lions: {}, training: 0, refs: 0 }; });
+      for (var _ei = 0; _ei < events.length; _ei++) {
+        var _ev = events[_ei], _pm = perMonth[_komEventMonth(_ev)];
+        if (!_pm) continue;
+        var _tiers = [];
+        if (_ev.summary && _ev.summary.tierModel) _tiers.push(_ev.summary.tierModel);
+        if (_ev.sessionSummaries) Object.keys(_ev.sessionSummaries).forEach(function (sk) { var sm = _ev.sessionSummaries[sk] || {}; if (sm.tierModel) _tiers.push(sm.tierModel); });
+        _tiers.forEach(function (t) { var pre = String(t || '').match(/Tier\s*([0-9])/i); if (pre && (pre[1] === '2' || pre[1] === '3')) _pm.training++; });
+        try {
+          var _ss = await db.collection(_ev._coll).doc(_ev._id).collection('signups').get();
+          _ss.forEach(function (sd) { var sx = sd.data() || {}; if (sx.linkedContactId && allContacts[sx.linkedContactId]) _pm.signups[sx.linkedContactId] = 1; });
+        } catch (_) {}
+      }
+      Object.keys(allContacts).forEach(function (id) {
+        var c = allContacts[id];
+        (Array.isArray(c.screenings) ? c.screenings : []).forEach(function (sc) {
+          if (!sc) return;
+          var isL = String(sc.source || '') === 'lions-screening';
+          var nm = sc.child ? [sc.child.firstName, sc.child.lastName].filter(Boolean).join(' ') : (sc.childName || '');
+          /* referrals made: every screening that did not pass (Lions only with the switch) */
+          var sdt = _komScreeningDate(sc), spm = sdt ? perMonth[sdt.slice(0, 7)] : null;
+          if (spm && (!isL || _komLions)) {
+            var ty = String(sc.screeningType || '').toLowerCase();
+            if (ty === 'hearing' || ty === 'vision') { if (String(sc.outcome || '').toLowerCase() === 'refer') spm.refs++; }
+            else if (sc.results) {
+              var r = sc.results, ab = sc.absent || {}, oae = ((r.hearing || {}).oae) || {}, dist = ((r.vision || {}).distance) || {};
+              if (!ab.hearing && (oae.right === 'Fail' || oae.left === 'Fail')) spm.refs++;
+              if (!ab.vision && (dist.right || dist.left) && (dist.right === 'Fail' || dist.left === 'Fail')) spm.refs++;
+            }
+            if (isL) spm.lions[id + '|' + _kn(sc.childName || nm)] = 1;
+          }
+          /* children screened at a Ke Ola Mamo screening event */
+          if (sc.notScreening || isL) return;
+          var ed = String(sc.eventDate || '').slice(0, 10) || _komScreeningDate(sc);
+          var ev = komEvs.filter(function (k) {
+            if (sc.eventId && sc.eventId === k.id) return true;
+            if (!ed || !k.d || _dayDiff(ed, k.d) > 3) return false;
+            var st = _kn(sc.eventTitle), sl = _kn(sc.location || sc.school);
+            return (st && st === k.t) || (sl && k.l && sl === k.l);
+          })[0];
+          if (!ev) return;
+          var dt = String(sc.screeningDate || (sc.results && sc.results.screenedAt) || '').slice(0, 10) || ev.d;
+          var kpm = perMonth[dt.slice(0, 7)];
+          if (kpm) kpm.kids[id + '|' + _kn(nm)] = 1;
+        });
+      });
       var _lkList = Object.keys(lionsKids).map(function (k) { return lionsKids[k]; });
       var lionsNH = _lkList.filter(function (x) { return x.nh; }).length;
       var lionsNHRef = _lkList.filter(function (x) { return x.nh && x.refer; }).length;
       _komCache = {
-        monthSummary: monthSummary, asqDone: asqDone, lionsOn: _komLions, lionsKids: _lkList.length, lionsNH: lionsNH, lionsNHRef: lionsNHRef,
+        monthSummary: monthSummary, perMonth: perMonth, allManual: _allManual, asqDone: asqDone, lionsOn: _komLions, lionsKids: _lkList.length, lionsNH: lionsNH, lionsNHRef: lionsNHRef,
         month: month, monthEvents: monthEvents, byMonth: byMonth,
         served: served, nhServed: nhServed, hearing: hearing, vision: vision,
         hearingRefer: hearingRefer, trainingSessions: trainingSessions,
@@ -66789,6 +66839,12 @@ window.prExportCsv = function() {
     var th = 'text-align:left;padding:8px 10px;font-size:.74rem;text-transform:uppercase;letter-spacing:.04em;color:#475569;border-bottom:2px solid #E2E8F0;background:#F8FAFC;';
     var td = 'padding:8px 10px;border-bottom:1px solid #F1F5F9;font-size:.86rem;vertical-align:top;';
     var html = '';
+    /* Tabs (Daniel 2026-12-04): the dashboard, and the monthly report laid out
+       like Rosie's Ke Ola Mamo template. */
+    var _tabBtn = function (k, label) { var on = _komTab === k;
+      return '<button type="button" onclick="cmsKomTab(\'' + k + '\')" style="font:inherit;font-size:.86rem;font-weight:700;padding:8px 16px;border-radius:8px 8px 0 0;cursor:pointer;border:1px solid ' + (on ? '#0F766E' : '#E2E8F0') + ';border-bottom:none;background:' + (on ? '#0F766E' : '#fff') + ';color:' + (on ? '#fff' : '#475569') + ';">' + label + '</button>'; };
+    html += '<div class="cd-back-print-hide" style="display:flex;gap:6px;flex-wrap:wrap;border-bottom:2px solid #0F766E;margin-bottom:14px;">' + _tabBtn('dash', 'Dashboard') + _tabBtn('monthly', 'Monthly report (Rosie’s template)') + '</div>';
+    if (_komTab === 'monthly') { body.innerHTML = html + _komTemplateHtml(d); return; }
 
     /* ── Monthly obligation strip ── */
     var today = (typeof _localToday === 'function') ? _localToday() : new Date().toISOString().slice(0, 10);
@@ -66958,6 +67014,109 @@ window.prExportCsv = function() {
 
     body.innerHTML = html;
   }
+
+  /* ── Monthly report, Rosie's template (Daniel 2026-12-04) ──
+     Same layout as "KE OLA MAMO MONTHLY REPORT-template.docx": a performance
+     measures table (seven rows per month) for every finished month of the term,
+     the month-by-month screening table, and an Executive Summary. The numbers
+     are the dashboard's own counts, month by month. Fiscal accountability and
+     the Executive Summary are typed in and saved on komMonthlyReports. */
+  var _komTab = 'dash';
+  window.cmsKomTab = function (k) { _komTab = k; _komRender(); };
+  function _komTemplateHtml(d) {
+    var nowK = ((typeof _localToday === 'function') ? _localToday() : new Date().toISOString().slice(0, 10)).slice(0, 7);
+    var months = _komMonthList().filter(function (k) { return k < nowK; });
+    if (!months.length) months = [_KOM_START];
+    var mName = function (k) { return new Date(+k.slice(0, 4), +k.slice(5, 7) - 1, 1).toLocaleDateString('en-US', { month: 'long' }); };
+    var period = months.map(function (k, i) { var last = i === months.length - 1 || months[i + 1].slice(0, 4) !== k.slice(0, 4); return mName(k) + (last ? ' ' + k.slice(0, 4) : ''); }).join(', ');
+    var ms = {}; (d.monthSummary || []).forEach(function (m) { ms[m.month] = m; });
+    var man = d.allManual || {};
+    var pmAll = d.perMonth || {};
+    var lastK = months[months.length - 1];
+    var f = function (v) { return (typeof _pbFmt === 'function') ? _pbFmt(v) : String(v); };
+    var B = 'border:1px solid #9CA3AF;padding:3px 7px;';
+    var wrap = 'font-family:"Times New Roman",Times,serif;color:#111;background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-soft);padding:24px 26px;';
+    var h = '<div class="cd-back-print-hide" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 12px;">'
+      + '<label style="display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid #FCD34D;background:#FFFBEB;border-radius:8px;font-size:.84rem;font-weight:600;cursor:pointer;"><input type="checkbox" ' + (d.lionsOn ? 'checked' : '') + ' onchange="cmsKomToggleLions(this.checked)" style="width:16px;height:16px;cursor:pointer;"> Include Lions Club screenings</label>'
+      + '<span style="font-size:.8rem;color:var(--text-soft);">Every finished month of the term. Use Print / Save as PDF above to send it. The white boxes are typed in and saved.</span></div>';
+    h += '<div id="komTemplate" style="' + wrap + '">'
+      + '<div style="display:flex;align-items:flex-start;gap:16px;">'
+      + '<img src="logo_transparent.png" alt="LDAH" style="height:74px;width:auto;flex:0 0 auto;">'
+      + '<div style="flex:1;text-align:center;padding-right:74px;"><div style="font-size:1.25rem;letter-spacing:.02em;">KE OLA MAMO MONTHLY REPORT</div>'
+      + '<div style="font-size:.95rem;">Reporting Period: ' + rsEscape(period) + '</div></div></div>';
+    h += '<div style="font-weight:700;margin:22px 0 4px;">Performance measures</div>'
+      + '<div style="overflow-x:auto;"><table style="border-collapse:collapse;font-size:.86rem;min-width:620px;"><thead><tr>'
+      + ['Month', 'Service area', 'Data to be collected', 'Target', 'Achieved'].map(function (x) { return '<th style="' + B + 'text-align:center;">' + x + '</th>'; }).join('')
+      + '</tr></thead><tbody>';
+    months.forEach(function (k) {
+      var pm = pmAll[k] || { events: 0, signups: {}, kids: {}, lions: {}, training: 0, refs: 0 };
+      var m = ms[k] || { abnormal: 0, connected: 0 };
+      var mm = man[k] || {};
+      var reach = Object.keys(pm.signups).length + Object.keys(pm.kids).length + (d.lionsOn ? Object.keys(pm.lions).length : 0);
+      var chw = (typeof mm.chwsTrained === 'number') ? f(mm.chwsTrained) : '—';
+      var rows = [
+        ['Community outreach', 'Collaborative community events', 'Minimum 1 per month', f(pm.events)],
+        ['Participant reach', 'Number of participants served', 'Actual count', f(reach)],
+        ['CHW training', 'ASQ-3 training sessions and CHWs trained', 'Actual count', f(pm.training) + ' session' + (pm.training === 1 ? '' : 's') + ', ' + chw + ' CHWs'],
+        ['Case management', 'Children referred after screening', 'Actual count', f(m.abnormal)],
+        ['Referral services', 'Referrals made to KOM', 'Actual count', f(pm.refs)],
+        ['Follow-up services', 'Referrals completed and pending', 'Actual count', f(m.connected) + ' completed, ' + f(Math.max(0, m.abnormal - m.connected)) + ' pending'],
+        ['Fiscal accountability', 'Monthly invoices and payments', '$100,000 total agreement', '<input type="text" id="kom_fis_' + k + '" value="' + rsEscape(String(mm.fiscal || '')) + '" placeholder="e.g. Invoice #, $ amount" style="width:150px;font:inherit;padding:2px 4px;border:1px solid #CBD5E1;border-radius:4px;">']
+      ];
+      rows.forEach(function (r, i) {
+        h += '<tr><td style="' + B + 'white-space:nowrap;">' + (i === 0 ? rsEscape(mName(k)) : '') + '</td>'
+          + '<td style="' + B + 'white-space:nowrap;">' + r[0] + '</td><td style="' + B + '">' + r[1] + '</td><td style="' + B + 'white-space:nowrap;">' + r[2] + '</td>'
+          + '<td style="' + B + 'white-space:nowrap;text-align:center;">' + r[3] + '</td></tr>';
+      });
+    });
+    h += '</tbody></table></div>';
+    /* month-by-month screening table */
+    var tot = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    h += '<div style="overflow-x:auto;margin-top:26px;"><table style="border-collapse:collapse;font-size:.84rem;width:100%;min-width:820px;"><thead><tr>'
+      + ['MONTH ' + _KOM_START.slice(0, 4) + '-' + _KOM_END.slice(0, 4), 'TOTAL CHILDREN SCREENED', 'Native Hawaiian', 'Non- Native Hawaiian', 'Abnormal Screening', 'Abnormal Native Hawaiian', 'Normal NH Screening', 'Connected to Services', 'Received Education on Otitis Media', 'Referred for Medical Evaluation', 'If known, Was he/she diagnosed with Otitis Media by Provider?'].map(function (x) { return '<th style="' + B + 'text-align:left;font-weight:400;vertical-align:top;">' + x + '</th>'; }).join('')
+      + '</tr></thead><tbody>';
+    months.forEach(function (k) {
+      var m = ms[k] || { total: 0, nh: 0, abnormal: 0, abnormalNH: 0, connected: 0, otEdu: null, otDx: null };
+      var v = [m.total, m.nh, m.total - m.nh, m.abnormal, m.abnormalNH, m.nh - m.abnormalNH, m.connected, m.otEdu, m.abnormal, m.otDx];
+      v.forEach(function (x, i) { tot[i] += (x || 0); });
+      h += '<tr><td style="' + B + '">' + rsEscape(_komMonthLabel(k)) + '</td>' + v.map(function (x) { return '<td style="' + B + 'text-align:right;">' + (x == null ? '' : f(x)) + '</td>'; }).join('') + '</tr>';
+    });
+    h += '<tr><td style="' + B + 'font-weight:700;">Totals to date:</td>' + tot.map(function (x) { return '<td style="' + B + 'text-align:right;font-weight:700;">' + f(x) + '</td>'; }).join('') + '</tr></tbody></table></div>';
+    var es = (man[lastK] && man[lastK].executiveSummary) || '';
+    h += '<div style="margin-top:18px;">Executive Summary</div>'
+      + '<textarea id="kom_execSummary" rows="7" style="width:100%;margin-top:6px;padding:8px;border:1px solid #CBD5E1;border-radius:6px;font:inherit;font-size:.92rem;" placeholder="A short summary of the reporting period for Ke Ola Mamo.">' + rsEscape(String(es)) + '</textarea>'
+      + '</div>';
+    h += '<div class="cd-back-print-hide" style="margin-top:10px;display:flex;align-items:center;gap:10px;">'
+      + '<button class="btn btn-primary" style="font-size:.85rem;padding:7px 16px;" onclick="cmsKomSaveTemplate(\'' + lastK + '\')">Save fiscal entries and summary</button>'
+      + '<span id="komTplNote" style="font-size:.8rem;color:var(--text-soft);">Counts follow the dashboard: children referred = children with a hearing or vision screening that did not pass; completed = those whose family has a case; referrals made = screenings that did not pass.</span></div>';
+    return h;
+  }
+  window.cmsKomSaveTemplate = async function (lastK) {
+    if (!_komCache) return;
+    var note = document.getElementById('komTplNote');
+    var me = window.currentUserData || {};
+    var who = window.currentUserName || me.displayName || '';
+    var uid = me.uid || (firebase.auth().currentUser && firebase.auth().currentUser.uid) || '';
+    var man = _komCache.allManual || (_komCache.allManual = {});
+    var n = 0;
+    try {
+      var ids = _komMonthList();
+      for (var i = 0; i < ids.length; i++) {
+        var k = ids[i], el = document.getElementById('kom_fis_' + k);
+        var upd = {};
+        if (el && el.value.trim() !== String((man[k] || {}).fiscal || '')) upd.fiscal = el.value.trim();
+        if (k === lastK) { var es = document.getElementById('kom_execSummary'); if (es && es.value !== String((man[k] || {}).executiveSummary || '')) upd.executiveSummary = es.value; }
+        if (!Object.keys(upd).length) continue;
+        upd.month = k; upd.updatedAt = firebase.firestore.FieldValue.serverTimestamp(); upd.updatedByUid = uid; upd.updatedByName = who;
+        await db.collection('komMonthlyReports').doc(k).set(upd, { merge: true });
+        man[k] = Object.assign({}, man[k] || {}, upd); n++;
+      }
+      if (typeof auditLog === 'function' && n) auditLog('Saved KOM monthly report entries', n + ' month' + (n === 1 ? '' : 's'));
+      if (note) { note.style.color = '#15803D'; note.textContent = n ? 'Saved.' : 'Nothing changed.'; }
+    } catch (err) {
+      if (note) { note.style.color = '#DC2626'; note.textContent = 'Could not save: ' + (err.message || err); }
+    }
+  };
 
   function _komTypeLabel(t) {
     var m = {
