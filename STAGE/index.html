@@ -6330,7 +6330,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.69-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.70-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -9088,6 +9088,12 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
               <div style="font-weight:700;font-size:.92rem;">CPIR Worksheet</div>
               <div style="font-size:.78rem;color:var(--text-soft);margin-top:4px;">CPIR Part 1 worksheet filled in box by box for LDAH, PIP or Both, ready to copy into the online form. Print / PDF.</div>
             </div>
+            <!-- 524B Entry Review (Daniel 2026-12-04). Daniel and Noelani only (RV_VIEWERS, by uid);
+                 shown in applyRolePermissions. -->
+            <div style="background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-soft);padding:20px;cursor:pointer;border:2px solid #DB2777;display:none;" id="rv524Card" onclick="cmsBuildRv524()" title="Every event and session behind the 524B Status Chart, checked against the 524B In Depth rules, with a recommendation for each.">
+              <div style="font-weight:700;font-size:.92rem;">524B Entry Review</div>
+              <div style="font-size:.78rem;color:var(--text-soft);margin-top:4px;">Every entry behind the 524B chart checked against the 524B In Depth rules: what is there, what is recommended and why, and one click to accept.</div>
+            </div>
             <!-- Tier & 524B Fix-up (v153.91-STAGE). Gated by uid (TF_EDITORS): no
                  data-roles on purpose, so applyRolePermissions cannot un-hide it. -->
             <div style="background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-soft);padding:20px;cursor:pointer;border:2px solid #15803D;display:none;" id="tierFixupCard" onclick="cmsBuildTierFixup()" title="Every event and Tier 4 interaction, with one-click tier and 524B measure fixes.">
@@ -9605,6 +9611,17 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
             <button class="btn btn-ghost" style="font-size:.85rem;" onclick="cmsBuildMissingContactReport()" title="Refresh">&#x21bb; Refresh</button>
           </div>
           <div id="mcBody"></div>
+        </div>
+
+        <!-- 524B Entry Review (in-grid; Daniel 2026-12-04) -->
+        <div id="rv524InGrid" style="display:none;">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap;">
+            <button class="btn btn-ghost" style="font-size:.85rem;" onclick="_cmsShowOnlyReport(null)">&larr; Back to Reports</button>
+            <h2 style="font-family:'Outfit',sans-serif;color:#DB2777;margin:0;flex:1;">524B Entry Review</h2>
+            <span id="rvGenerated" style="font-size:.82rem;color:var(--text-soft);"></span>
+            <button class="btn btn-ghost" style="font-size:.85rem;" onclick="cmsBuildRv524(true)" title="Read everything again">&#x21bb; Refresh</button>
+          </div>
+          <div id="rvBody"></div>
         </div>
 
         <!-- Tier & 524B Fix-up (in-grid; v153.91-STAGE). Editors in TF_EDITORS. -->
@@ -17038,6 +17055,9 @@ var _photoPendingByIsland = {};
     // Tier & 524B Fix-up tile: by uid, TF_EDITORS only (v153.91-STAGE).
     try { var _tfC = document.getElementById('tierFixupCard');
           if (_tfC) _tfC.style.display = (typeof window._tfCanView === 'function' && window._tfCanView()) ? '' : 'none'; } catch(_){}
+    // 524B Entry Review tile: Daniel and Noelani only, by uid (2026-12-04).
+    try { var _rvC = document.getElementById('rv524Card');
+          if (_rvC) _rvC.style.display = (typeof window._rvCanView === 'function' && window._rvCanView()) ? '' : 'none'; } catch(_){}
     // Devices & Screens tile: by uid, DEVICE_REPORT_VIEWERS only (v152.14-STAGE).
     try { var _dvC = document.getElementById('deviceReportCard');
           if (_dvC) _dvC.style.display = (typeof window._deviceReportCanView === 'function' && window._deviceReportCanView()) ? '' : 'none'; } catch(_){}
@@ -64138,7 +64158,7 @@ window._CMS_REPORT_PANELS = [
   'membershipReportInGrid', 'caseAdvocacyReportInGrid', 'caseMgmtReportInGrid', 'asqReportInGrid', 'websiteAppAnalyticsInGrid',
   'nhSurveyReportInGrid', 'participationReportInGrid', 'itHelpReportInGrid',
   'ptiBoardReportInGrid', 'missingContactInGrid', 'screeningsInGrid', 'komReportInGrid', 'teamTodoReportInGrid',
-  'feedbackReportInGrid', 'deviceReportInGrid', 'tierFixupInGrid', 'volHoursReportInGrid'
+  'feedbackReportInGrid', 'deviceReportInGrid', 'tierFixupInGrid', 'rv524InGrid', 'volHoursReportInGrid'
 ];
 
 /* ── Team To-dos report (Daniel 2026-12-04, Super Admin only) ─────────────
@@ -71136,6 +71156,373 @@ async function _pbLoadAll() {
                contacts: contacts, children: children, feedback: feedback, pap: pap, papServed: papServed, _pipOnly: _pbPipOnly() };
   return _pbCache;
 }
+
+/* 524B Entry Review engine (Daniel 2026-12-04). Pure function: one event or
+   session row in, the recommended tier and 524B boxes out, with a reason for
+   every change. The rules are the ones taught in 524B In Depth parts 1-4:
+   the four questions (what was it, who with, what went home, who helped),
+   the boxes that come in pairs, and the combinations that go wrong.
+   Things DAN cannot know from its records (a partner co-hosting, Parents as
+   Partners volunteers) are never added or removed, only kept and noted. */
+function _rvAnalyze(x) {
+  var T = String(x.title || ''), ty = String(x.eventType || '');
+  var has = function (re) { return re.test(T); };
+  var att = (typeof x.att === 'number') ? x.att : null;
+  var prof = Number(x.prof) || 0, youth = Number(x.youth) || 0;
+  var parents = att == null ? null : Math.max(0, att - prof - youth);
+  var mat = Number(x.mat) || 0, tips = Number(x.tips) || 0, nonTips = Math.max(0, mat - tips);
+  var cur = (x.tags || []).slice();
+  var isPast = !x.future;
+
+  /* ---- what kind of event ---- */
+  var K = '';
+  if (ty === 'parent_talk_cafe' || /parent talk|^\s*PTC\b/i.test(T)) K = 'ptc';
+  else if (ty === 'connect_gen' || ty === 'learning_labs' || /connect[\s-]*gen|learning lab|^\s*LL:|\bSMART\b/i.test(T)) K = 'cg';
+  else if (/skillz/i.test(T)) K = 'skillz';
+  else if (/synergy/i.test(T)) K = 'synergy';
+  else if (x.dissem) K = 'dissem';
+  else if (/\b(council|committee|advisory|task\s*force|work\s*group|workgroup|coalition|board meeting|SEAC|SAP\b|ICC\b|CCC\b|consortium)\b/i.test(T) && !/workshop|training/i.test(T)) K = 'seat';
+  else if (/\b(planning|staff|team|internal)\s+(meeting|mtg)\b|\bdebrief\b|\bcheck[- ]?in meeting\b/i.test(T) && !/workshop|training|night/i.test(T)) K = 'internal';
+  else if (/(youth|teen).*(conference|summit)|(conference|summit).*(youth|teen)/i.test(T)) K = 'yconf';
+  else if (ty === 'screening' || (/\bscreenings?\b/i.test(T) && !/film|movie/i.test(T))) K = 'screening';
+  else if (ty === 'outreach_booth' || ty === 'remote_signup' || /\b(booth|resource fair|health fair|fair|expo|festival|block party|resource table|tabling|community day|keiki day|ohana day)\b/i.test(T)) K = 'booth';
+  else if (x.tier === 'Tier 2' || x.tier === 'Tier 3' || /workshop|training|night|webinar|class|session|presentation|in-?service/i.test(T)) K = 'workshop';
+  else K = 'other';
+
+  var idea = /\bIDEA\b|\bIEP\b|\bHAR\b|chapter\s*60|ch\.?\s*60|evaluation|\bADR\b|WIOA|due process|state complaint|guardianship|\b504\b|special education|rights|disagree|mediation|behavior/i.test(T) && !/IEP\s*(mtg|meeting)s?\b|^IEP for\b/i.test(T);
+  var trans = /transition|kindergarten|school readiness|footsteps|\bSRP\b|\bTMC\b|mini conf|middle school|high school|after high school|post-?secondary|graduation|life after/i.test(T);
+  var transStrong = /transition|kindergarten|school readiness|footsteps|middle school|high school|life after|post-?secondary/i.test(T);
+  var partnerHint = /\bTMC\b|lions|SPIN|easter seals|pearl harbor|\bDOH\b|\bDOE\b|transition fair|promising minds|\bRSA\b|\bUH\b|university|library|church|YMCA|head start|PATCH|Ke Ola Mamo|\bKOM\b|hosted by|with the|co-?host/i.test(T);
+
+  /* A sure change goes into the recommendation. An unsure one (s === false) is
+     shown as "consider", for the person to tick themselves. */
+  var R = {}, why = {}, notes = [], sugg = [];
+  var add = function (b, w, s) {
+    if (R[b]) return;
+    if (s === false) { if (!sugg.some(function (g) { return g.box === b; })) sugg.push({ box: b, act: 'add', why: w }); return; }
+    R[b] = true; why[b] = w;
+  };
+  var drop = function (b, w, s) {
+    if (!R[b]) return;
+    if (s === false) { if (!sugg.some(function (g) { return g.box === b; })) sugg.push({ box: b, act: 'remove', why: w }); return; }
+    delete R[b]; why[b] = w;
+  };
+  cur.forEach(function (b) { R[b] = true; why[b] = 'As entered.'; });
+
+  /* majority rule for a workshop audience (decks: by who was mostly there; both
+     only when each side had 10 or more) */
+  var parentsSide = parents == null ? true : (parents >= 10 || parents >= prof);
+  var profSide = prof >= 10 || (parents != null && prof > parents);
+
+  /* ---- question 1: what was it ---- */
+  if (K === 'ptc') {
+    add('3.b', 'A Parent Talk Cafe is always 3.b, whatever the topic.');
+    ['3.a', '2.a', '2.b', '2.c', 'Y2.a', 'Y3.a', '1.c'].forEach(function (b) { if (R[b]) drop(b, b === '1.c' ? '1.c is only for someone else’s event, not our own Cafe.' : b === '2.c' ? '2.c is workshop packets and needs a 2.a or 2.b workshop; a Cafe is not one. Tips and Tools are 3.c.' : 'A Cafe is always 3.b; the program decides the box, not the topic.'); });
+  } else if (K === 'cg') {
+    add('3.a', 'Connect-Gen, Learning Lab and SMART are always 3.a, whatever the topic.');
+    ['3.b', '2.a', '2.b', '2.c', 'Y2.a', 'Y3.a', '1.c'].forEach(function (b) { if (R[b]) drop(b, b === '1.c' ? '1.c is only for someone else’s event.' : 'A Connect-Gen / Learning Lab session is 3.a; the program decides the box, not the topic.'); });
+  } else if (K === 'skillz') {
+    add('Y2.a', 'Every Skillz Lab is Y2.a.');
+    if (R['Y3.a']) drop('Y3.a', 'A Skillz Lab is never Y3.a (Youth Synergy).');
+    if (R['2.a']) drop('2.a', 'Skillz Lab is for the youth themselves; 2.a is a workshop for parents.');
+  } else if (K === 'synergy') {
+    add('Y3.a', 'Every Youth Synergy session is Y3.a.');
+    if (R['Y2.a']) drop('Y2.a', 'Youth Synergy is never Y2.a (Skillz Lab).');
+  } else if (K === 'yconf') {
+    if (youth > 0) add('Y1.a', 'A youth conference with youth 14+ counted is Y1.a.');
+    else notes.push('Youth conference but no youth with disabilities (14+) counted: enter the youth count, or Y1.a adds nothing.');
+  } else if (K === 'seat') {
+    add('5.a', 'A council, committee or workgroup meeting where LDAH holds a seat is 5.a.', false);
+    ['1.a', '1.b', '2.a', '2.b', '2.c', '6.a'].forEach(function (b) { if (R[b]) drop(b, 'A group meeting is not a training or co-presentation; 5.a is the box.', false); });
+  } else if (K === 'internal') {
+    ['1.a', '1.b', '1.c', '2.a', '2.b', '2.c', '3.a', '3.b', '6.a', '6.b'].forEach(function (b) { if (R[b]) drop(b, 'This looks like an internal planning or staff meeting, which counts toward no 524B measure.', false); });
+    notes.push('Looks like an internal meeting: no 524B box applies unless families or professionals were served.');
+  } else if (K === 'workshop' || K === 'screening') {
+    if (K === 'workshop') {
+      if (idea && parentsSide) add('2.a', 'A parent workshop on rights / IEP / IDEA topics is 2.a.');
+      if (trans && parentsSide) add('2.b', 'A parent workshop on transition is 2.b.', transStrong ? undefined : false);
+      if (!idea && !trans && parentsSide && !R['2.a'] && !R['2.b'] && !R['6.a']) notes.push('Workshop topic is not clear from the title: check 2.a if it was rights / IEP, or 2.b if it was transition.');
+    }
+    if (profSide && prof > 0) add('6.a', K === 'screening' ? prof + ' professionals were counted at the screening day: 6.a counts professionals at school readiness screenings.' : 'Mostly professionals, or 10 or more (' + prof + '): 6.a, a workshop for professionals.', K === 'workshop' ? undefined : false);
+    if (!parentsSide) ['2.a', '2.b'].forEach(function (b) { if (R[b]) drop(b, 'The room was mostly professionals (' + prof + ' professionals, ' + parents + ' parents): Performance Objective 6, not 2. Check both only when each side had 10 or more.'); });
+    if (K === 'screening' && R['2.a']) drop('2.a', 'A screening day is not a rights workshop.');
+  } else if (K === 'booth') {
+    if (x.dm > 0) add('1.c', 'Materials handed out at an event run by others (booth, fair) are 1.c.');
+    ['2.a', '2.b', '2.c', '3.a', '3.b'].forEach(function (b) { if (R[b] && !(b === '2.b' && trans)) drop(b, 'If LDAH only ran a table here, this is not a workshop: uncheck ' + b + ' (the materials are 1.c, and 3.c for Tips and Tools). Keep it if LDAH also presented a session.', false); });
+  } else if (K === 'dissem') {
+    ['1.a', '1.b', '2.a', '2.b', '2.c', '3.a', '3.b', '6.a'].forEach(function (b) { if (R[b]) drop(b, 'An online or print dissemination post is not an event or workshop.'); });
+  }
+
+  /* ---- question 3: what went home ---- */
+  if (tips > 0) add('3.c', tips + ' Tips and Tools handed out: 3.c, wherever they went out.');
+  else if (R['3.c'] && isPast && mat > 0 && !x.dissem) drop('3.c', 'None of the ' + mat + ' materials handed out is named Tips and Tools. If no Tips and Tools went out, uncheck 3.c (other materials are 1.c, 2.c or 6.b).', false);
+  else if (R['3.c'] && isPast && !(x.dm > 0)) notes.push('3.c is checked but no materials are recorded as handed out, so it adds 0. Enter the Tips and Tools count.');
+  if ((R['2.a'] || R['2.b']) && nonTips > 0) add('2.c', 'Workshop packets went home from a 2.a / 2.b workshop: 2.c.', K === 'workshop' ? undefined : false);
+  if (R['2.c'] && !R['2.a'] && !R['2.b']) drop('2.c', '2.c is workshop packets and always goes with a 2.a or 2.b workshop, never on its own.');
+  else if (R['2.c'] && mat === 0 && isPast) notes.push('2.c is checked but no materials are recorded as handed out, so it adds 0. Enter the materials on the Event Summary.');
+  if (R['6.a'] && mat > 0 && prof > 0) add('6.b', 'Materials went to the professionals at their training: 6.b.', false);
+  if (R['Y2.a'] && mat > 0) add('Y2.b', 'Materials went home from a Skillz Lab: Y2.b.', false);
+  if (R['Y1.a'] && mat > 0) add('Y1.b', 'Materials went to youth at the conference: Y1.b.', false);
+  if (R['1.c'] && (K === 'ptc' || K === 'cg' || K === 'skillz' || K === 'synergy')) drop('1.c', '1.c is only for someone else’s event.');
+
+  /* ---- counts a ticked box needs ---- */
+  if ((R['6.a'] || R['6.b']) && prof === 0 && isPast) notes.push((R['6.a'] && R['6.b'] ? '6.a and 6.b count' : R['6.a'] ? '6.a counts' : '6.b counts') + ' the professionals at the event, and none are counted, so it adds 0. Enter Professional/Other on the Event Summary, or uncheck it if no professionals came.');
+  var yz = ['Y1.a', 'Y1.b', 'Y2.b'].filter(function (b) { return R[b]; });
+  if (yz.length && youth === 0 && isPast && K !== 'skillz' && K !== 'synergy') {
+    if (K === 'ptc' || K === 'cg' || (K === 'workshop' && !/youth|teen|student/i.test(T))) yz.forEach(function (b) { drop(b, 'Y boxes are for the youth themselves, and this was a ' + (K === 'workshop' ? 'workshop' : 'program session') + ' for parents with no youth counted. A transition topic for parents is 2.b.'); });
+    else notes.push(yz.join(', ') + ' count youth with disabilities 14+, and none are counted, so they add 0. Enter the youth count (and the Age of children) or uncheck them.');
+  }
+  if (R['5.a'] && K !== 'seat' && K !== 'other' && K !== 'internal') drop('5.a', '5.a is a council, task force or workgroup meeting where LDAH holds a seat, not a ' + (K === 'workshop' ? 'workshop' : 'program session') + '.');
+  if (R['4.a'] || R['4.b']) notes.push('4.a / 4.b on an event adds its attendance to one-to-one help. That is rare: one-to-one help is normally logged as an interaction.');
+
+  /* ---- question 2 and 4: what DAN cannot see ---- */
+  if (R['1.a'] || R['1.b']) notes.push('1.a / 1.b kept as entered: DAN cannot tell from its records whether a partner co-hosted or co-presented.');
+  else if (partnerHint && (K === 'workshop' || K === 'ptc' || K === 'cg')) notes.push('The title names a partner. If they co-hosted, add 1.a; if they co-presented or it was their event, add 1.b.');
+  if (R['5.b']) notes.push('5.b kept as entered: only you know whether Parents as Partners volunteers served.');
+  if (att == null && isPast) notes.push('No attendance is entered, so every box on this event adds 0 people. Enter the headcount on the Event Summary.');
+
+  /* ---- tier ---- */
+  var wantTier = '';
+  if (K === 'ptc' || K === 'cg' || K === 'synergy') wantTier = 'Tier 2';
+  else if (K === 'skillz' || K === 'workshop') wantTier = (x.tier === 'Tier 2' || x.tier === 'Tier 3') ? x.tier : 'Tier 3';
+  else if (K === 'booth' || K === 'dissem' || K === 'seat' || K === 'yconf') wantTier = 'Tier 4';
+  var tier = x.tier || '';
+  var tierWhy = '';
+  if (wantTier && wantTier !== tier) {
+    tierWhy = (K === 'ptc' || K === 'cg' || K === 'synergy') ? 'Parent Talk Cafe, Connect-Gen, Learning Lab and Youth Synergy are Tier 2 training workspaces.'
+      : (K === 'workshop' || K === 'skillz') ? 'Workshops are Tier 3.' : 'Booths, fairs, dissemination, conferences and group meetings are Tier 4 outreach.';
+  } else wantTier = tier;
+
+  var rec = Object.keys(R);
+  var order = (window._ES_M524 || []).map(function (m) { return m[0]; });
+  rec.sort(function (a, b) { return order.indexOf(a) - order.indexOf(b); });
+  var changes = [];
+  rec.forEach(function (b) { if (cur.indexOf(b) === -1) changes.push({ box: b, act: 'add', why: why[b] }); });
+  cur.forEach(function (b) { if (rec.indexOf(b) === -1) changes.push({ box: b, act: 'remove', why: why[b] }); });
+  sugg = sugg.filter(function (g) { return g.act === 'add' ? rec.indexOf(g.box) === -1 : rec.indexOf(g.box) !== -1; });
+  return { kind: K, tags: rec, tier: wantTier, tierWhy: tierWhy, changes: changes, consider: sugg, notes: notes,
+           ok: !changes.length && wantTier === tier, clean: !changes.length && wantTier === tier && !sugg.length && !notes.length };
+}
+
+/* ── 524B Entry Review (Daniel 2026-12-04) ─────────────────────────────────
+   Every event and session the 524B Status Chart reads, checked against the
+   rules taught in 524B In Depth parts 1-4 (_rvAnalyze above). Each entry shows
+   what is there, what the review recommends and why, and the boxes to edit;
+   Accept recommendations saves the tier and boxes the same way the Event
+   Summary and the DATA Cleanup Report do (_tfWrite). Daniel and Noelani only. */
+/* Daniel and Noelani only (Daniel 2026-12-04), by uid. */
+var RV_VIEWERS = ['YmGV2TlBGqR01dVdxZ0rtFLEFCG3', 'lwn8EWt6XEbCg5rhM0f8OSy8nTj2'];
+window._rvCanView = function () {
+  var me = window.currentUserData || {};
+  return !!me.uid && RV_VIEWERS.indexOf(me.uid) !== -1;
+};
+var _rv = { rows: [], show: 'change', q: '', grant: 'ldah', period: '2025-10-01|2026-09-30', edit: {}, saved: {}, busy: {} };
+function _rvEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function _rvBoxes() { return (window._ES_M524 || []).map(function (m) { return m[0]; }); }
+function _rvBoxName(b) { var m = (window._ES_M524 || []).filter(function (x) { return x[0] === b; })[0]; return m ? m[1] : b; }
+var _RV_KIND = { ptc: 'Parent Talk Cafe', cg: 'Connect-Gen / Learning Lab', skillz: 'Skillz Lab', synergy: 'Youth Synergy', yconf: 'Youth conference',
+  seat: 'Council / workgroup meeting', internal: 'Internal meeting', screening: 'Screening day', booth: 'Booth / fair', workshop: 'Workshop', dissem: 'Dissemination', other: 'Other event' };
+
+async function _rvLoad() {
+  var C = await _pbLoadAll();
+  var today = _pbTodayISO();
+  var rows = [];
+  (C.sessions || []).forEach(function (r) {
+    if (!r.date || r.isFlyer) return;
+    var s = r.s || {};
+    var o = (s.attendanceOverrides && typeof s.attendanceOverrides === 'object') ? s.attendanceOverrides : {};
+    var pick = function (ov, flat) { return _sbNumOr(o[ov]) !== null ? o[ov] : (_sbNumOr(s[flat]) || 0); };
+    var mat = _pbMaterials(s, 'materialsDisseminated'), tips = 0;
+    mat.items.forEach(function (it) { if (_SB_RX.tips.test(it.name)) tips += it.n; });
+    var att = _pbRowAttendance(r);
+    var parts = String(r.id).split('/');
+    var key = parts.slice(2).join('/');
+    var x = { id: r.id, coll: r.coll, docId: r.eventId, key: key === '_FLAT_' ? '' : key, kind: 'event',
+      date: r.date, title: r.title || '(untitled)', eventType: r.eventType || '', pip: !!r.pip, pIsland: r.pIsland || '',
+      tier: _pbTier(s.tierModel) || '', shownTier: r.tier || '',
+      att: (typeof att === 'number') ? att : null, prof: pick('profOther', 'attendanceProfessionalOther'),
+      youth: _sbYouthTA(r, pick('youthWD', 'attendanceYouthWithDisability')),
+      mat: mat.total, matItems: mat.items, tips: tips, dissem: _pbIsDissemEvent(r), dm: Math.max(_pbRowReach(r), mat.total),
+      tags: Array.isArray(s.measure524) ? s.measure524.map(String) : [], future: r.date > today, s: s };
+    x.a = _rvAnalyze(x);
+    rows.push(x);
+  });
+  rows.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)) || String(a.title).localeCompare(String(b.title)); });
+  _rv.rows = rows;
+}
+function _rvInScope(r) {
+  var p = _rv.period.split('|');
+  if (r.date < p[0] || r.date > p[1]) return false;
+  if (_rv.grant === 'ldah' && r.pip) return false;
+  if (_rv.grant === 'pip' && !r.pip) return false;
+  return true;
+}
+function _rvNeeds(r) { return !r.a.ok; }
+function _rvShown() {
+  var q = _rv.q.toLowerCase().trim();
+  return _rv.rows.filter(function (r) {
+    if (!_rvInScope(r)) return false;
+    if (_rv.saved[r.id] && _rv.show !== 'all') return true;   /* keep a just-saved row on screen */
+    if (_rv.show === 'change' && !_rvNeeds(r)) return false;
+    if (_rv.show === 'look' && r.a.clean) return false;
+    if (q && (r.title + ' ' + r.date + ' ' + (r.pIsland || '')).toLowerCase().indexOf(q) === -1) return false;
+    return true;
+  });
+}
+/* The working copy a person edits: starts at the recommendation. */
+function _rvEdit(r) {
+  if (!_rv.edit[r.id]) _rv.edit[r.id] = { tags: r.a.tags.slice(), tier: r.a.tier || r.tier || '' };
+  return _rv.edit[r.id];
+}
+
+window.cmsBuildRv524 = async function (refresh) {
+  if (!window._rvCanView()) { if (typeof _showToast === 'function') _showToast('The 524B Entry Review is only for Daniel and Noelani.', '#B45309'); return; }
+  window._cmsShowOnlyReport('rv524InGrid');
+  var body = document.getElementById('rvBody');
+  body.innerHTML = '<div style="background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-soft);padding:24px;text-align:center;color:var(--text-soft);">Reviewing every 524B entry&hellip;</div>';
+  try {
+    if (refresh) _pbCache = null;
+    if (refresh || !_rv.rows.length) { _rv.edit = {}; _rv.saved = {}; await _rvLoad(); }
+    var g = document.getElementById('rvGenerated'); if (g) g.textContent = 'reviewed ' + new Date().toLocaleString();
+    _rvRender();
+  } catch (e) {
+    body.innerHTML = '<div style="background:#fff;border-radius:var(--radius);padding:24px;color:#DC2626;text-align:center;">Could not load: ' + _rvEsc(e.message || e) + '</div>';
+  }
+};
+window.rvSet = function (k, v) { _rv[k] = v; _rvRender(); };
+
+function _rvRender() {
+  var body = document.getElementById('rvBody'); if (!body) return;
+  var scope = _rv.rows.filter(_rvInScope);
+  var need = scope.filter(_rvNeeds), cons = scope.filter(function (r) { return r.a.consider.length; }), noted = scope.filter(function (r) { return r.a.notes.length; });
+  var okN = scope.length - need.length;
+  var kpi = function (label, val, sub, color, show) {
+    var on = show && _rv.show === show;
+    return '<button type="button" ' + (show ? 'onclick="rvSet(\'show\',\'' + show + '\')" ' : '') + 'style="text-align:left;font:inherit;cursor:' + (show ? 'pointer' : 'default') + ';background:#fff;border:none;border-radius:var(--radius);box-shadow:' + (on ? '0 0 0 2px ' + color : 'var(--shadow-soft)') + ';padding:12px 16px;border-top:4px solid ' + color + ';">'
+      + '<div style="font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;color:#64748B;font-weight:700;">' + label + '</div>'
+      + '<div style="font-size:1.6rem;font-weight:800;color:#0F172A;line-height:1.2;">' + val + '</div><div style="font-size:.76rem;color:var(--text-soft);">' + sub + '</div></button>';
+  };
+  var sel = 'padding:6px 8px;border:1px solid #CBD5E1;border-radius:8px;font-size:.85rem;background:#fff;';
+  var h = '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">'
+    + '<select style="' + sel + '" onchange="rvSet(\'grant\',this.value)">' + [['ldah', 'Hawaii PTI'], ['pip', 'Pacific Island PTI'], ['both', 'Both grants']].map(function (o) { return '<option value="' + o[0] + '"' + (_rv.grant === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'
+    + '<select style="' + sel + '" onchange="rvSet(\'period\',this.value)">' + [['2025-10-01|2026-09-30', 'Oct 2025 – Sep 2026'], ['2026-10-01|2027-09-30', 'Oct 2026 – Sep 2027'], ['2025-10-01|2027-09-30', 'Oct 2025 – Sep 2027']].map(function (o) { return '<option value="' + o[0] + '"' + (_rv.period === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'
+    + '<input type="search" placeholder="Search a title or date" value="' + _rvEsc(_rv.q) + '" oninput="_rv.q=this.value;clearTimeout(window._rvQT);window._rvQT=setTimeout(_rvRender,250)" style="' + sel + 'min-width:200px;">'
+    + '<span style="flex:1"></span>'
+    + '<button class="btn btn-primary" style="font-size:.84rem;padding:7px 14px;" onclick="rvAcceptAll()" title="Saves the recommended tier and boxes on every entry listed below that has a recommended change. Suggestions you have not ticked are left alone.">Accept all recommendations shown</button></div>';
+  h += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:14px;">'
+    + kpi('Entries reviewed', scope.length, 'events and sessions in the period', '#7C3AED', 'all')
+    + kpi('Look right', okN, scope.length ? Math.round(okN / scope.length * 100) + '% need no change' : '—', '#15803D', '')
+    + kpi('Recommended changes', need.length, 'a box or the tier should change', '#DC2626', 'change')
+    + kpi('To consider', cons.length, 'only you can tell (partner, table only…)', '#F59E0B', 'look')
+    + kpi('Missing counts', noted.length, 'a box adds 0 until a count is entered', '#0891B2', 'look')
+    + '</div>';
+  h += '<div style="font-size:.8rem;color:var(--text-soft);margin:-4px 0 12px;">Showing: <b>' + ({ change: 'entries with a recommended change', look: 'entries with a change, a suggestion or a note', all: 'every entry' }[_rv.show]) + '</b>. Click a tile to switch. The review follows 524B In Depth: what was it, who with, what went home, who helped. It never adds or removes 1.a, 1.b or 5.b, which only the person who was there can know.</div>';
+
+  var list = _rvShown();
+  if (!list.length) h += '<div style="background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-soft);padding:24px;text-align:center;color:#15803D;font-weight:700;">Nothing to show here. Every entry in this view looks right.</div>';
+  var MAX = 150;
+  list.slice(0, MAX).forEach(function (r) { h += _rvCard(r); });
+  if (list.length > MAX) h += '<div style="text-align:center;color:var(--text-soft);font-size:.84rem;padding:10px;">Showing the newest ' + MAX + ' of ' + list.length + '. Search, or accept some, to see the rest.</div>';
+  body.innerHTML = h;
+}
+
+function _rvCard(r) {
+  var e = _rvEdit(r), a = r.a, saved = _rv.saved[r.id];
+  var tierCol = { 'Tier 1': '#B45309', 'Tier 2': '#0891B2', 'Tier 3': '#7C3AED', 'Tier 4': '#15803D' };
+  var counts = [r.att == null ? '<b style="color:#B45309;">no headcount</b>' : '<b>' + r.att + '</b> attended',
+    '<b>' + r.prof + '</b> professionals', '<b>' + r.youth + '</b> youth 14+', '<b>' + r.mat + '</b> materials' + (r.tips ? ' (' + r.tips + ' Tips and Tools)' : '')];
+  var h = '<div id="rvc_' + _sbSafe(r.id) + '" style="background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-soft);padding:14px 16px;margin-bottom:10px;border-left:5px solid ' + (saved ? '#15803D' : (a.ok ? '#CBD5E1' : '#DC2626')) + ';">';
+  h += '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:baseline;">'
+    + '<div style="font-weight:700;font-size:.95rem;flex:1;min-width:240px;">' + _rvEsc(r.title) + '</div>'
+    + '<span style="font-size:.8rem;color:var(--text-soft);white-space:nowrap;">' + _rvEsc(r.date) + (r.future ? ' (upcoming)' : '') + '</span>'
+    + '<span style="font-size:.72rem;font-weight:700;background:#F1F5F9;color:#334155;border-radius:999px;padding:2px 9px;">' + _rvEsc(_RV_KIND[a.kind] || a.kind) + '</span>'
+    + (r.pip ? '<span style="font-size:.72rem;font-weight:700;background:#EDE9FE;color:#5B21B6;border-radius:999px;padding:2px 9px;">' + _rvEsc(r.pIsland || 'Pacific') + '</span>' : '')
+    + '</div>';
+  h += '<div style="font-size:.78rem;color:var(--text-soft);margin:3px 0 10px;">' + counts.join(' &middot; ') + '</div>';
+
+  /* what is there vs recommended */
+  var chip = function (b, st) {
+    var sty = { add: 'background:#DCFCE7;color:#166534;border:1px solid #86EFAC;', remove: 'background:#FEE2E2;color:#991B1B;border:1px solid #FCA5A5;text-decoration:line-through;', keep: 'background:#F1F5F9;color:#334155;border:1px solid #E2E8F0;' }[st];
+    return '<span title="' + _rvEsc(_rvBoxName(b)) + '" style="display:inline-block;font-size:.76rem;font-weight:700;border-radius:6px;padding:2px 7px;margin:0 4px 4px 0;' + sty + '">' + (st === 'add' ? '+ ' : '') + b + '</span>';
+  };
+  var now = r.tags.length ? r.tags.map(function (b) { return chip(b, a.tags.indexOf(b) === -1 ? 'remove' : 'keep'); }).join('') : '<span style="font-size:.8rem;color:#94A3B8;">no boxes checked (the chart guesses from the title)</span>';
+  var recd = a.tags.length ? a.tags.map(function (b) { return chip(b, r.tags.indexOf(b) === -1 ? 'add' : 'keep'); }).join('') : '<span style="font-size:.8rem;color:#94A3B8;">no 524B box</span>';
+  var tierLine = function (t, other) { return t ? '<span style="font-size:.76rem;font-weight:800;color:' + (tierCol[t] || '#334155') + ';">' + t + '</span>' : '<span style="font-size:.76rem;color:#94A3B8;">no tier</span>'; };
+  h += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;">'
+    + '<div><div style="font-size:.7rem;font-weight:800;text-transform:uppercase;color:#64748B;margin-bottom:3px;">What’s there</div>' + tierLine(r.tier) + ' &nbsp;' + now + '</div>'
+    + '<div><div style="font-size:.7rem;font-weight:800;text-transform:uppercase;color:#64748B;margin-bottom:3px;">Recommended</div>' + tierLine(a.tier) + (a.tier !== r.tier ? ' <span style="font-size:.74rem;color:#166534;font-weight:700;">(tier change)</span>' : '') + ' &nbsp;' + recd + '</div></div>';
+
+  /* why */
+  var why = [];
+  if (a.tierWhy) why.push('<li><b>Tier ' + _rvEsc(r.tier || 'none') + ' → ' + _rvEsc(a.tier) + ':</b> ' + _rvEsc(a.tierWhy) + '</li>');
+  a.changes.forEach(function (c) { why.push('<li><b style="color:' + (c.act === 'add' ? '#166534' : '#991B1B') + ';">' + (c.act === 'add' ? 'Add ' : 'Remove ') + c.box + ':</b> ' + _rvEsc(c.why) + '</li>'); });
+  a.consider.forEach(function (c) { why.push('<li><b style="color:#B45309;">Consider ' + (c.act === 'add' ? 'adding ' : 'removing ') + c.box + ':</b> ' + _rvEsc(c.why) + '</li>'); });
+  a.notes.forEach(function (n) { why.push('<li style="color:#0E7490;">' + _rvEsc(n) + '</li>'); });
+  if (why.length) h += '<ul style="margin:10px 0 0;padding-left:18px;font-size:.82rem;line-height:1.45;">' + why.join('') + '</ul>';
+
+  /* edit */
+  var cons = {}; a.consider.forEach(function (c) { cons[c.box] = 1; });
+  var sid = _sbSafe(r.id);
+  h += '<details' + (_rv.open === r.id ? ' open' : '') + ' style="margin-top:10px;"><summary style="cursor:pointer;font-size:.82rem;font-weight:700;color:#0E7490;">Edit before accepting</summary>'
+    + '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">'
+    + '<select onchange="rvEditTier(\'' + _rvEsc(r.id) + '\',this.value)" style="padding:4px 6px;border:1px solid #CBD5E1;border-radius:6px;font-size:.8rem;">'
+    + ['', 'Tier 1', 'Tier 2', 'Tier 3', 'Tier 4'].map(function (t) { return '<option value="' + t + '"' + (e.tier === t ? ' selected' : '') + '>' + (t || 'No tier') + '</option>'; }).join('') + '</select>';
+  _rvBoxes().forEach(function (b) {
+    var on = e.tags.indexOf(b) !== -1;
+    h += '<label title="' + _rvEsc(_rvBoxName(b)) + '" style="display:inline-flex;align-items:center;gap:3px;font-size:.76rem;font-weight:700;border-radius:6px;padding:3px 6px;cursor:pointer;border:1px solid ' + (cons[b] ? '#F59E0B' : (on ? '#0E7490' : '#E2E8F0')) + ';background:' + (on ? '#ECFEFF' : '#fff') + ';">'
+      + '<input type="checkbox" ' + (on ? 'checked ' : '') + 'onchange="rvEditBox(\'' + _rvEsc(r.id) + '\',\'' + b + '\',this.checked)" style="width:13px;height:13px;margin:0;">' + b + '</label>';
+  });
+  h += '</div><div style="font-size:.74rem;color:var(--text-soft);margin-top:4px;">Starts at the recommendation. Amber boxes are the ones to consider.</div></details>';
+
+  h += '<div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap;">';
+  if (saved) h += '<span style="font-size:.84rem;font-weight:700;color:#15803D;">&#10003; Saved</span>';
+  else {
+    h += '<button class="btn btn-primary" style="font-size:.82rem;padding:6px 14px;" ' + (_rv.busy[r.id] ? 'disabled' : '') + ' onclick="rvAccept(\'' + _rvEsc(r.id) + '\')">' + (_rv.busy[r.id] ? 'Saving…' : 'Accept recommendations') + '</button>';
+    if (_rv.edit[r.id] && (JSON.stringify(_rv.edit[r.id].tags) !== JSON.stringify(a.tags) || _rv.edit[r.id].tier !== (a.tier || r.tier || ''))) h += '<button class="btn btn-ghost" style="font-size:.8rem;" onclick="rvReset(\'' + _rvEsc(r.id) + '\')">Back to the recommendation</button>';
+  }
+  h += '</div></div>';
+  return h;
+}
+function _rvRow(id) { for (var i = 0; i < _rv.rows.length; i++) if (_rv.rows[i].id === id) return _rv.rows[i]; return null; }
+window.rvEditBox = function (id, b, on) {
+  var r = _rvRow(id); if (!r) return; var e = _rvEdit(r);
+  e.tags = e.tags.filter(function (x) { return x !== b; }); if (on) e.tags.push(b);
+  var order = _rvBoxes(); e.tags.sort(function (x, y) { return order.indexOf(x) - order.indexOf(y); });
+  _rv.open = id; _rvRender();
+};
+window.rvEditTier = function (id, t) { var r = _rvRow(id); if (!r) return; _rvEdit(r).tier = t; _rv.open = id; _rvRender(); };
+window.rvReset = function (id) { delete _rv.edit[id]; _rv.open = id; _rvRender(); };
+
+async function _rvSave(r) {
+  var e = _rvEdit(r);
+  var w = { kind: 'event', coll: r.coll, docId: r.docId, key: r.key };
+  var tagsChanged = JSON.stringify(e.tags) !== JSON.stringify(r.tags), tierChanged = (e.tier || '') !== (r.tier || '');
+  if (tagsChanged) await _tfWrite(w, 'measure524', e.tags.slice());
+  if (tierChanged) await _tfWrite(w, 'tierModel', e.tier || '');
+  if (typeof window.auditLog === 'function' && (tagsChanged || tierChanged))
+    window.auditLog('524B review accepted', r.title + ' (' + r.date + ') ' + (tierChanged ? (r.tier || 'no tier') + ' -> ' + (e.tier || 'no tier') + '; ' : '') + 'boxes [' + r.tags.join(', ') + '] -> [' + e.tags.join(', ') + '] [' + r.id + ']');
+  r.tags = e.tags.slice(); r.tier = e.tier || '';
+  if (r.s) { r.s.measure524 = r.tags.slice(); r.s.tierModel = r.tier; }
+  r.a = _rvAnalyze(r);
+  delete _rv.edit[r.id];
+  _rv.saved[r.id] = true;
+}
+window.rvAccept = async function (id) {
+  var r = _rvRow(id); if (!r || _rv.busy[id]) return;
+  _rv.busy[id] = true; _rvRender();
+  try { await _rvSave(r); _pbCache = null; if (typeof _showToast === 'function') _showToast('Saved: ' + r.title, '#15803D'); }
+  catch (err) { if (typeof _showToast === 'function') _showToast('Not saved: ' + (err.message || err), '#DC2626'); }
+  delete _rv.busy[id]; _rvRender();
+};
+window.rvAcceptAll = async function () {
+  var list = _rvShown().filter(function (r) { return !_rv.saved[r.id] && (!r.a.ok || _rv.edit[r.id]); });
+  if (!list.length) { if (typeof _showToast === 'function') _showToast('Nothing to accept in this view.', '#475569'); return; }
+  if (!confirm('Save the recommended tier and boxes on ' + list.length + ' entr' + (list.length === 1 ? 'y' : 'ies') + ' shown?\n\nSuggestions marked "consider" are only saved where you ticked them yourself.')) return;
+  var ok = 0, bad = 0;
+  for (var i = 0; i < list.length; i++) { try { await _rvSave(list[i]); ok++; } catch (e) { bad++; } }
+  _pbCache = null; _rvRender();
+  if (typeof _showToast === 'function') _showToast('Saved ' + ok + (bad ? ', ' + bad + ' could not be saved' : '') + '.', bad ? '#B45309' : '#15803D');
+};
 
 /* ── Tier & 524B Fix-up (v153.91-STAGE, Daniel 2026-10-29) ────────────────────
    One page to put every event right: left, every event and session ever entered
