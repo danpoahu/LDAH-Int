@@ -6408,6 +6408,77 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
   };
 })();
 </script>
+<script>
+/* New Year sign-in, first two working days of the year (Daniel 2026-12-05):
+   "come to this login screen with the creds populated, but they HAVE to hit
+   sign in". Nobody is signed out: the fireworks sign-in screen comes up over
+   DAN with their email filled in and dots in the password box, and pressing
+   Sign In carries on into DAN. No real password is read, stored or filled.
+   Working days = weekdays from Jan 1 that are not office holidays
+   (settings/officeHolidays; Jan 1 always counts as a holiday). Once per day,
+   per person, per computer. Test: ?lookdate=2027-01-04 (uses its own marker). */
+(function(){
+  var active = null;
+  function iso(d){ return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2); }
+  async function firstWorkingDays(year){
+    var hol = {}; hol[year+'-01-01'] = 1;
+    try {
+      var snap = await firebase.firestore().collection('settings').doc('officeHolidays').get();
+      ((snap.exists && (snap.data()||{}).items) || []).forEach(function(it){
+        if (!it || !/^\d{4}-\d{2}-\d{2}$/.test(it.date||'')) return;
+        var e = /^\d{4}-\d{2}-\d{2}$/.test(it.end||'') && it.end > it.date ? it.end : it.date;
+        var p = it.date.split('-').map(Number), d = new Date(p[0], p[1]-1, p[2]), n = 0;
+        while (iso(d) <= e && n++ < 60) { hol[iso(d)] = 1; d.setDate(d.getDate()+1); }
+      });
+    } catch(e) { console.warn('[New Year sign-in] holidays not read:', e && e.message); }
+    var out = [], d = new Date(Number(year), 0, 1);
+    while (out.length < 2 && d.getMonth() === 0) { var k = iso(d), w = d.getDay(); if (w !== 0 && w !== 6 && !hol[k]) out.push(k); d.setDate(d.getDate()+1); }
+    return out;
+  }
+  /* Resolves true when the sign-in screen was shown. */
+  window._ldahNYCeremony = async function(){
+    try {
+      var today = window.ldahHawaiiDate ? window.ldahHawaiiDate() : iso(new Date());
+      if (today.slice(5,7) !== '01' || today.slice(8) > '15') return false;
+      var u = firebase.auth().currentUser; if (!u || u.isAnonymous) return false;
+      var days = await firstWorkingDays(today.slice(0,4));
+      if (days.indexOf(today) < 0) return false;
+      var key = (window.ldahLookDateIsTest ? 'ldahNYSignInTest:' : 'ldahNYSignIn:') + today + ':' + u.uid;
+      try { if (localStorage.getItem(key) === '1') return false; } catch(e) {}
+      var ls = document.getElementById('loginScreen'), form = document.getElementById('loginForm');
+      var em = document.getElementById('loginEmail'), pw = document.getElementById('loginPassword');
+      if (!ls || !form || !em || !pw) return false;
+      var sub = ls.querySelector('.login-sub'), forgot = document.getElementById('forgotPasswordLink'), err = document.getElementById('loginError');
+      var keep = { em: em.value, sub: sub ? sub.textContent : '', forgot: forgot ? forgot.style.display : '', pwPh: pw.placeholder };
+      em.value = u.email || ''; em.readOnly = true;
+      pw.value = 'xxxxxxxxxx'; pw.readOnly = true; pw.setAttribute('autocomplete', 'off');
+      if (sub) sub.textContent = 'Hauʻoli Makahiki Hou! Press Sign In to start the new year.';
+      if (forgot) forgot.style.display = 'none';
+      if (err) err.textContent = '';
+      form.style.display = 'block';
+      ls.style.display = 'flex';
+      if (window._ldahNYLoginShow) window._ldahNYLoginShow();
+      active = { key: key, keep: keep };
+      return true;
+    } catch(e) { console.warn('[New Year sign-in] skipped:', e && e.message); return false; }
+  };
+  /* Pressing Sign In (or Enter) during the New Year screen: carry on, no real sign-in. */
+  document.addEventListener('submit', function(ev){
+    if (!active || !ev.target || ev.target.id !== 'loginForm') return;
+    ev.preventDefault(); ev.stopImmediatePropagation();
+    var a = active; active = null;
+    try { localStorage.setItem(a.key, '1'); } catch(e) {}
+    var ls = document.getElementById('loginScreen'), em = document.getElementById('loginEmail'), pw = document.getElementById('loginPassword');
+    var sub = ls && ls.querySelector('.login-sub'), forgot = document.getElementById('forgotPasswordLink');
+    if (window._ldahNYLoginHide) window._ldahNYLoginHide();
+    if (ls) ls.style.display = 'none';
+    em.readOnly = false; em.value = a.keep.em; pw.readOnly = false; pw.value = ''; pw.placeholder = a.keep.pwPh; pw.setAttribute('autocomplete', 'current-password');
+    if (sub) sub.textContent = a.keep.sub; if (forgot) forgot.style.display = a.keep.forgot;
+    try { sessionStorage.removeItem('ldahNYFlourish'); } catch(e) {}
+    if (window._ldahNYFlourish) window._ldahNYFlourish();
+  }, true);
+})();
+</script>
 
   <!-- Staging banner. The markup is IDENTICAL on live and STAGE and is gated at
        RUNTIME by pathname, immediately below. It used to be hardcoded here with
@@ -6633,7 +6704,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.84-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.85-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -16238,7 +16309,9 @@ var _photoPendingByIsland = {};
     document.getElementById('loginScreen').style.display = 'none';
     document.getElementById('appContainer').style.display = 'grid';
     /* New Year fireworks (Daniel 2026-12-05): end the sign-in show, one short flourish per session. */
-    try { if (window._ldahNYLoginHide) window._ldahNYLoginHide(); if (window._ldahNYFlourish) window._ldahNYFlourish(); } catch(_){}
+    try { if (window._ldahNYLoginHide) window._ldahNYLoginHide(); } catch(_){}
+    /* First two working days of the year: the New Year sign-in screen first, then the flourish (Daniel 12-05). */
+    try { Promise.resolve(window._ldahNYCeremony ? window._ldahNYCeremony() : false).then(function(shown){ if (!shown && window._ldahNYFlourish) window._ldahNYFlourish(); }); } catch(_){}
     updateUserUI();
     applyRolePermissions();
     if (typeof loadDashRecentResourcesFromDB === 'function') loadDashRecentResourcesFromDB();
