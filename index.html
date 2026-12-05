@@ -6297,7 +6297,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.68</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.69</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -8966,6 +8966,13 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
               <div style="font-weight:700;font-size:.92rem;">Ke Ola Mamo Monthly</div>
               <div style="font-size:.78rem;color:var(--text-soft);margin-top:4px;">The nine performance measures for any month, and a month-by-month check that the required community event happened.</div>
             </div>
+            <!-- Team To-dos report (Daniel 2026-12-04): Super Admin only. How the
+                 "To-do for a teammate" tasks are used: sent, done, open, overdue,
+                 how fast, and by whom. Reads staffTodos only. -->
+            <div style="background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-soft);padding:20px;cursor:pointer;border:2px solid #7C3AED;" data-roles="superAdmin" onclick="cmsBuildTeamTodoReport()" title="To-dos staff give each other: how many, how fast they get done, what is open or overdue, and who is sending and receiving them.">
+              <div style="font-weight:700;font-size:.92rem;">Team To-dos</div>
+              <div style="font-size:.78rem;color:var(--text-soft);margin-top:4px;">To-dos staff give each other: completion rate, time to close, open and overdue items, and the load on each teammate.</div>
+            </div>
             <!-- Staff Training. Replaced the Grant & Program Tracker placeholder,
                  which was never built — its onclick was a "coming soon" toast.
                  No emoji: new work follows the house rule even though the older
@@ -9679,6 +9686,21 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
             <button class="btn btn-ghost cd-back-print-hide" style="font-size:.85rem;" onclick="cmsPrintKomReport()" title="Print / Save as PDF">Print / Save as PDF</button>
           </div>
           <div id="komBody"></div>
+        </div>
+
+        <!-- Team To-dos report (in-grid; Super Admin only) -->
+        <div id="teamTodoReportInGrid" style="display:none;">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap;">
+            <button class="btn btn-ghost cd-back-print-hide" style="font-size:.85rem;" onclick="_cmsShowOnlyReport(null)">&larr; Back to Reports</button>
+            <h2 style="font-family:'Outfit',sans-serif;color:#7C3AED;margin:0;flex:1;">Team To-dos</h2>
+            <select id="ttRange" class="cd-back-print-hide" onchange="cmsBuildTeamTodoReport()" style="padding:6px 8px;border:1px solid #CBD5E1;border-radius:8px;font-size:.85rem;">
+              <option value="30">Last 30 days</option><option value="90" selected>Last 90 days</option><option value="365">Last 12 months</option><option value="0">All time</option>
+            </select>
+            <span id="ttGeneratedAt" style="font-size:.82rem;color:var(--text-soft);"></span>
+            <button class="btn btn-ghost cd-back-print-hide" style="font-size:.85rem;" onclick="cmsBuildTeamTodoReport()" title="Refresh">&#x21bb; Refresh</button>
+            <button class="btn btn-ghost cd-back-print-hide" style="font-size:.85rem;" onclick="window.print()" title="Print / Save as PDF">Print / Save as PDF</button>
+          </div>
+          <div id="ttBody"></div>
         </div>
 
         <!-- Interactions Summary Report (in-grid; toggled from Reports card) -->
@@ -63595,9 +63617,156 @@ window._CMS_REPORT_PANELS = [
   'docDownloadReportInGrid', 'certReportInGrid', 'staffTrainingReportInGrid',
   'membershipReportInGrid', 'caseAdvocacyReportInGrid', 'caseMgmtReportInGrid', 'asqReportInGrid', 'websiteAppAnalyticsInGrid',
   'nhSurveyReportInGrid', 'participationReportInGrid', 'itHelpReportInGrid',
-  'ptiBoardReportInGrid', 'missingContactInGrid', 'screeningsInGrid', 'komReportInGrid',
+  'ptiBoardReportInGrid', 'missingContactInGrid', 'screeningsInGrid', 'komReportInGrid', 'teamTodoReportInGrid',
   'feedbackReportInGrid', 'deviceReportInGrid', 'tierFixupInGrid', 'volHoursReportInGrid'
 ];
+
+/* ── Team To-dos report (Daniel 2026-12-04, Super Admin only) ─────────────
+   How "To-do for a teammate" is used. Reads staffTodos only (they are never
+   counted anywhere else). The automatic thumbs-up / can't-do notes that go
+   back to the sender (isReply) are not to-dos and are left out of every
+   count. Done = closed with a thumbs up (ticked or Acknowledged and closed);
+   Can't do = thumbs down. On time = closed on or before its due day (HST).
+   Overdue = still open and the due day has passed. */
+var _ttCharts = [];
+window.cmsBuildTeamTodoReport = async function () {
+  if (!window.currentUserData || window.currentUserData.role !== 'superAdmin') { if (typeof _showToast === 'function') _showToast('Team To-dos is for Super Admins.', '#B45309'); return; }
+  window._cmsShowOnlyReport('teamTodoReportInGrid');
+  var body = document.getElementById('ttBody');
+  var card = 'background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-soft);padding:18px;margin-bottom:16px;';
+  body.innerHTML = '<div style="' + card + 'text-align:center;color:var(--text-soft);">Loading team to-dos&hellip;</div>';
+  var E = function (s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+  var hst = function (ms) { return new Date(ms - 10 * 3600e3).toISOString().slice(0, 10); };
+  var ms = function (t) { return t && t.toMillis ? t.toMillis() : (t && t.seconds ? t.seconds * 1000 : 0); };
+  var today = hst(Date.now());
+  var days = parseInt((document.getElementById('ttRange') || {}).value || '90', 10);
+  var since = days ? Date.now() - days * 864e5 : 0;
+  try {
+    var snap = await db.collection('staffTodos').get();
+    var all = [];
+    snap.forEach(function (d) { var x = d.data() || {}; if (x.isReply) return; x._id = d.id; x._c = ms(x.createdAt); x._x = ms(x.closedAt); x._a = ms(x.acknowledgedAt); all.push(x); });
+    var rows = all.filter(function (x) { return !since || x._c >= since; });
+    var openAll = all.filter(function (x) { return x.status === 'Open'; });   /* open and overdue are "now", whatever the range */
+    var isDone = function (x) { return x.status !== 'Open' && x.answer !== 'down'; };
+    var isOver = function (x) { return x.status === 'Open' && x.followUpDate && x.followUpDate < today; };
+    var done = rows.filter(isDone), cant = rows.filter(function (x) { return x.answer === 'down'; });
+    var closedT = rows.filter(function (x) { return x.status !== 'Open' && x._x && x._c; });
+    var hrs = closedT.map(function (x) { return (x._x - x._c) / 3600e3; }).sort(function (a, b) { return a - b; });
+    var median = function (a) { if (!a.length) return null; var m = Math.floor(a.length / 2); return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+    var dur = function (h) { if (h == null) return '—'; if (h < 1) return Math.max(1, Math.round(h * 60)) + ' min'; if (h < 48) return (Math.round(h * 10) / 10) + ' hrs'; return (Math.round(h / 24 * 10) / 10) + ' days'; };
+    var onTime = done.filter(function (x) { return x._x && x.followUpDate && hst(x._x) <= x.followUpDate; });
+    var ackd = rows.filter(function (x) { return x._a; });
+    var ackH = ackd.map(function (x) { return (x._a - x._c) / 3600e3; }).sort(function (a, b) { return a - b; });
+    var pct = function (n, d) { return d ? Math.round(n / d * 100) + '%' : '—'; };
+    var over = openAll.filter(isOver);
+
+    var kpi = function (label, val, sub, color) {
+      return '<div style="background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-soft);padding:14px 16px;border-top:4px solid ' + color + ';">'
+        + '<div style="font-size:.74rem;text-transform:uppercase;letter-spacing:.04em;color:#64748B;font-weight:700;">' + label + '</div>'
+        + '<div style="font-size:1.7rem;font-weight:800;color:#0F172A;line-height:1.2;margin-top:2px;">' + val + '</div>'
+        + '<div style="font-size:.76rem;color:var(--text-soft);margin-top:2px;">' + sub + '</div></div>';
+    };
+    var h = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px;">'
+      + kpi('To-dos sent', rows.length, (days ? 'in the last ' + days + ' days' : 'all time') + ' &middot; ' + rows.filter(function (x) { return x.urgent; }).length + ' urgent', '#7C3AED')
+      + kpi('Completion rate', pct(done.length, rows.length), done.length + ' done' + (cant.length ? ', ' + cant.length + ' can’t do' : ''), '#15803D')
+      + kpi('Median time to close', dur(median(hrs)), 'from sent to closed, ' + closedT.length + ' closed', '#0891B2')
+      + kpi('Done on time', pct(onTime.length, done.length), 'closed on or before the due day', '#0F766E')
+      + kpi('Open now', openAll.length, openAll.filter(function (x) { return x.acknowledged; }).length + ' acknowledged, still in progress', '#F59E0B')
+      + kpi('Overdue now', over.length, over.length ? 'oldest due ' + E(over.map(function (x) { return x.followUpDate; }).sort()[0]) : 'nothing past its due day', over.length ? '#DC2626' : '#94A3B8')
+      + kpi('Median time to acknowledge', dur(median(ackH)), ackd.length + ' acknowledged before closing', '#6366F1')
+      + '</div>';
+
+    /* charts */
+    var chartCard = function (id, title, sub, hgt) { return '<div style="' + card + 'margin-bottom:0;"><div style="font-weight:700;font-size:.95rem;">' + title + '</div><div style="font-size:.78rem;color:var(--text-soft);margin-bottom:8px;">' + sub + '</div><div style="position:relative;height:' + (hgt || 240) + 'px;"><canvas id="' + id + '"></canvas></div></div>'; };
+    h += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:16px;margin-bottom:16px;">'
+      + chartCard('ttWeekChart', 'Sent and done, week by week', 'Last 12 weeks (weeks start Sunday). Done is counted in the week it was closed.')
+      + chartCard('ttOutcomeChart', 'Where they stand', 'Every to-do sent in the range.')
+      + chartCard('ttLoadChart', 'Load on each teammate', 'To-dos received in the range: done, open, overdue.', 260)
+      + chartCard('ttFromChart', 'Who sends them', 'To-dos sent in the range, by sender.', 260)
+      + '</div>';
+
+    /* per-teammate table */
+    var ppl = {};
+    rows.forEach(function (x) {
+      var p = ppl[x.toName || '?'] || (ppl[x.toName || '?'] = { got: 0, done: 0, cant: 0, open: 0, over: 0, hrs: [], onTime: 0, sent: 0 });
+      p.got++; if (isDone(x)) { p.done++; if (x._x && x.followUpDate && hst(x._x) <= x.followUpDate) p.onTime++; } if (x.answer === 'down') p.cant++;
+      if (x.status === 'Open') { p.open++; if (isOver(x)) p.over++; }
+      if (x.status !== 'Open' && x._x && x._c) p.hrs.push((x._x - x._c) / 3600e3);
+    });
+    rows.forEach(function (x) { var p = ppl[x.fromName || '?'] || (ppl[x.fromName || '?'] = { got: 0, done: 0, cant: 0, open: 0, over: 0, hrs: [], onTime: 0, sent: 0 }); p.sent++; });
+    var th = 'text-align:left;padding:8px 10px;font-size:.74rem;text-transform:uppercase;letter-spacing:.04em;color:#475569;border-bottom:2px solid #E2E8F0;background:#F8FAFC;';
+    var td = 'padding:8px 10px;border-bottom:1px solid #F1F5F9;font-size:.86rem;';
+    var tdR = td + 'text-align:right;';
+    var names = Object.keys(ppl).sort(function (a, b) { return (ppl[b].got + ppl[b].sent) - (ppl[a].got + ppl[a].sent) || a.localeCompare(b); });
+    h += '<div style="' + card + '"><div style="font-weight:700;font-size:.95rem;margin-bottom:8px;">By teammate</div><div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;min-width:640px;"><thead><tr>'
+      + ['Teammate', 'Received', 'Done', 'Can’t do', 'Open', 'Overdue', 'On time', 'Median time to close', 'Sent to others'].map(function (x, i) { return '<th style="' + th + (i ? 'text-align:right;' : '') + '">' + x + '</th>'; }).join('')
+      + '</tr></thead><tbody>';
+    if (!names.length) h += '<tr><td colspan="9" style="' + td + 'color:var(--text-soft);text-align:center;">No to-dos in this range.</td></tr>';
+    names.forEach(function (n) { var p = ppl[n]; p.hrs.sort(function (a, b) { return a - b; });
+      h += '<tr><td style="' + td + 'font-weight:600;">' + E(n) + '</td><td style="' + tdR + '">' + p.got + '</td><td style="' + tdR + 'color:#15803D;font-weight:600;">' + p.done + '</td><td style="' + tdR + '">' + p.cant + '</td><td style="' + tdR + '">' + p.open + '</td>'
+        + '<td style="' + tdR + (p.over ? 'color:#DC2626;font-weight:700;' : '') + '">' + p.over + '</td><td style="' + tdR + '">' + pct(p.onTime, p.done) + '</td><td style="' + tdR + '">' + dur(median(p.hrs)) + '</td><td style="' + tdR + '">' + p.sent + '</td></tr>'; });
+    h += '</tbody></table></div></div>';
+
+    /* open now */
+    var openSorted = openAll.slice().sort(function (a, b) { return (isOver(b) - isOver(a)) || String(a.followUpDate || '').localeCompare(String(b.followUpDate || '')); });
+    h += '<div style="' + card + '"><div style="font-weight:700;font-size:.95rem;margin-bottom:8px;">Open right now (' + openAll.length + ')</div>';
+    if (!openSorted.length) h += '<div style="color:var(--text-soft);font-size:.86rem;">Nothing open. Every to-do has been closed.</div>';
+    else {
+      h += '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;min-width:640px;"><thead><tr>' + ['Due', 'To', 'From', 'What', 'Status'].map(function (x) { return '<th style="' + th + '">' + x + '</th>'; }).join('') + '</tr></thead><tbody>';
+      openSorted.forEach(function (x) {
+        var od = isOver(x), late = od ? Math.round((new Date(today + 'T12:00:00') - new Date(x.followUpDate + 'T12:00:00')) / 864e5) : 0;
+        var st = od ? '<span style="background:#FEE2E2;color:#991B1B;padding:2px 8px;border-radius:999px;font-size:.74rem;font-weight:700;">' + late + ' day' + (late === 1 ? '' : 's') + ' overdue</span>'
+          : (x.acknowledged ? '<span style="background:#E0E7FF;color:#3730A3;padding:2px 8px;border-radius:999px;font-size:.74rem;font-weight:700;">Acknowledged</span>' : '<span style="background:#FEF3C7;color:#92400E;padding:2px 8px;border-radius:999px;font-size:.74rem;font-weight:700;">Not seen yet</span>');
+        h += '<tr><td style="' + td + 'white-space:nowrap;">' + E(x.followUpDate || '—') + '</td><td style="' + td + 'font-weight:600;">' + E(x.toName || '') + '</td><td style="' + td + '">' + E(x.fromName || '') + '</td>'
+          + '<td style="' + td + '">' + (x.urgent ? '<b style="color:#DC2626;">URGENT</b> ' : '') + E(x.summary || '') + '</td><td style="' + td + '">' + st + '</td></tr>';
+      });
+      h += '</tbody></table></div>';
+    }
+    h += '</div>';
+    /* recently closed */
+    var recent = rows.filter(function (x) { return x.status !== 'Open'; }).sort(function (a, b) { return b._x - a._x; }).slice(0, 15);
+    if (recent.length) {
+      h += '<div style="' + card + '"><div style="font-weight:700;font-size:.95rem;margin-bottom:8px;">Recently closed</div><div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;min-width:640px;"><thead><tr>' + ['Closed', 'To', 'From', 'What', 'Result', 'Took'].map(function (x) { return '<th style="' + th + '">' + x + '</th>'; }).join('') + '</tr></thead><tbody>';
+      recent.forEach(function (x) {
+        var res = x.answer === 'down' ? '<span style="color:#B45309;font-weight:700;">&#128078; Can’t do</span>' + (x.answerNote ? '<div style="font-size:.76rem;color:var(--text-soft);">' + E(x.answerNote) + '</div>' : '') : '<span style="color:#15803D;font-weight:700;">&#128077; Done</span>';
+        h += '<tr><td style="' + td + 'white-space:nowrap;">' + (x._x ? E(hst(x._x)) : '—') + '</td><td style="' + td + '">' + E(x.toName || '') + '</td><td style="' + td + '">' + E(x.fromName || '') + '</td><td style="' + td + '">' + E(x.summary || '') + '</td><td style="' + td + '">' + res + '</td><td style="' + td + 'white-space:nowrap;">' + (x._x && x._c ? dur((x._x - x._c) / 3600e3) : '—') + '</td></tr>';
+      });
+      h += '</tbody></table></div></div>';
+    }
+    h += '<div style="font-size:.76rem;color:var(--text-soft);margin:-4px 0 12px;">Thumbs-up and can’t-do notes sent back automatically are not counted as to-dos. Open and overdue show everything open today, whatever the range.</div>';
+    body.innerHTML = h;
+    var g = document.getElementById('ttGeneratedAt'); if (g) g.textContent = 'generated ' + new Date().toLocaleString();
+
+    /* draw charts */
+    _ttCharts.forEach(function (c) { try { c.destroy(); } catch (_) {} }); _ttCharts = [];
+    if (typeof Chart === 'undefined') return;
+    var base = { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { font: { size: 11 }, boxWidth: 12 } }, tooltip: { intersect: false, mode: 'index' } } };
+    var wk = [], sun = new Date(today + 'T12:00:00'); sun.setDate(sun.getDate() - sun.getDay());
+    for (var i = 11; i >= 0; i--) { var dd = new Date(sun); dd.setDate(sun.getDate() - i * 7); wk.push(dd.toISOString().slice(0, 10)); }
+    var wkOf = function (day) { var r = null; wk.forEach(function (w) { if (day >= w) r = w; }); return r; };
+    var sentW = wk.map(function () { return 0; }), doneW = wk.map(function () { return 0; });
+    all.forEach(function (x) { var a = x._c && wkOf(hst(x._c)); if (a) sentW[wk.indexOf(a)]++; var b = x._x && isDone(x) && wkOf(hst(x._x)); if (b) doneW[wk.indexOf(b)]++; });
+    var wl = wk.map(function (w) { var d = new Date(w + 'T12:00:00'); return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); });
+    var c1 = document.getElementById('ttWeekChart');
+    if (c1) _ttCharts.push(new Chart(c1, { type: 'bar', data: { labels: wl, datasets: [{ label: 'Sent', data: sentW, backgroundColor: '#A78BFA', borderRadius: 4 }, { label: 'Done', data: doneW, backgroundColor: '#22C55E', borderRadius: 4 }] }, options: Object.assign({}, base, { scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }) }));
+    var oOpen = rows.filter(function (x) { return x.status === 'Open' && !isOver(x); }).length, oOver = rows.filter(isOver).length;
+    var c2 = document.getElementById('ttOutcomeChart');
+    if (c2) _ttCharts.push(new Chart(c2, { type: 'doughnut', data: { labels: ['Done', 'Can’t do', 'Open', 'Overdue'], datasets: [{ data: [done.length, cant.length, oOpen, oOver], backgroundColor: ['#22C55E', '#F59E0B', '#60A5FA', '#EF4444'], borderColor: '#fff', borderWidth: 2 }] }, options: Object.assign({}, base, { cutout: '60%', plugins: { legend: { position: 'right', labels: { font: { size: 11 }, boxWidth: 12 } } } }) }));
+    var recv = names.filter(function (n) { return ppl[n].got; });
+    var c3 = document.getElementById('ttLoadChart');
+    if (c3) _ttCharts.push(new Chart(c3, { type: 'bar', data: { labels: recv, datasets: [
+      { label: 'Done', data: recv.map(function (n) { return ppl[n].done; }), backgroundColor: '#22C55E' },
+      { label: 'Can’t do', data: recv.map(function (n) { return ppl[n].cant; }), backgroundColor: '#F59E0B' },
+      { label: 'Open', data: recv.map(function (n) { return ppl[n].open - ppl[n].over; }), backgroundColor: '#60A5FA' },
+      { label: 'Overdue', data: recv.map(function (n) { return ppl[n].over; }), backgroundColor: '#EF4444' }] },
+      options: Object.assign({}, base, { indexAxis: 'y', scales: { x: { stacked: true, beginAtZero: true, ticks: { precision: 0 } }, y: { stacked: true } } }) }));
+    var snd = names.filter(function (n) { return ppl[n].sent; }).sort(function (a, b) { return ppl[b].sent - ppl[a].sent; });
+    var c4 = document.getElementById('ttFromChart');
+    if (c4) _ttCharts.push(new Chart(c4, { type: 'bar', data: { labels: snd, datasets: [{ label: 'Sent', data: snd.map(function (n) { return ppl[n].sent; }), backgroundColor: '#7C3AED', borderRadius: 4 }] }, options: Object.assign({}, base, { indexAxis: 'y', plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true, ticks: { precision: 0 } } } }) }));
+  } catch (e) {
+    body.innerHTML = '<div style="' + card + 'color:#DC2626;text-align:center;">Could not build the report: ' + E(e.message || e) + '</div>';
+  }
+};
 
 /* Volunteer Hours report (v155.27): shown inside Reports, not a new tab. */
 window.cmsOpenVolHoursReport = function (refresh) {
