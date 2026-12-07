@@ -6760,7 +6760,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.93-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.94-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -71425,6 +71425,35 @@ function _pbProgress(msg) {
       '<span>' + msg + '</span></div>';
 }
 
+/* Screening-referral cases and 4.b (Daniel 2026-12-07). DAN opens a case
+   advocacy task automatically for each Lions / school / outreach screening fail
+   (caseAdvocacySource). One counts toward 4.b only once it's worked:
+   - the case is closed, or
+   - staff emailed the family from the case (lionsAssignedEmailAt), or
+   - staff logged a call, email or meeting with that family on or after the day it opened, or
+   - DAN's email log shows an email to that family on or after that day
+     ("count any email to them as worked"), not counting mass mailings
+     (year-end appeal, membership, newsletters).
+   Cases staff open themselves count as before. Used by the 524B Status Chart
+   (_sbCompute) and the Entry Review's Interactions tab. */
+var _PB_MASS_MAIL = /appeal|membership|newsletter|donat|year-end|digest|daily-report|nudge/i;
+function _pbRefUnworked(x, C) {
+  var r = x.raw || {};
+  if (r.workflowStep !== 'caseAdvocacy' || !r.caseAdvocacySource) return false;
+  if (r.status === 'Closed' || r.caseAdvocacyClosedAt || r.lionsAssignedEmailAt) return false;
+  if (!C._staffLast) {
+    C._staffLast = {};
+    (C.interactions || []).forEach(function (y) {
+      var ry = y.raw || {};
+      if (!y.contactId || !y.date || String(ry.workflowStep || '').trim() || ry.source === 'readiness-kiosk') return;
+      if (!C._staffLast[y.contactId] || y.date > C._staffLast[y.contactId]) C._staffLast[y.contactId] = y.date;
+    });
+  }
+  var c = x.contactId;
+  if (c && C._staffLast[c] && C._staffLast[c] >= x.date) return false;
+  if (c && C.refEmailLast && C.refEmailLast[c] && C.refEmailLast[c] >= x.date) return false;
+  return true;
+}
 async function _pbLoadAll() {
   if (_pbCache) return _pbCache;
   /* Speed (v151.72): the three big collections start reading now, alongside
@@ -71774,8 +71803,25 @@ async function _pbLoadAll() {
     });
   } catch (e) { console.warn('[524B] Parents as Partners read failed', e); }
 
+  /* Emails to screening-referral families, for 4.b's "worked" test: only the
+     families whose case isn't already closed or stamped, 30 at a time. */
+  var refEmailLast = {};
+  try {
+    var _refIds = {};
+    interactions.forEach(function (x) { var r = x.raw || {}; if (r.workflowStep === 'caseAdvocacy' && r.caseAdvocacySource && x.contactId && r.status !== 'Closed' && !r.caseAdvocacyClosedAt && !r.lionsAssignedEmailAt) _refIds[x.contactId] = 1; });
+    var _ids = Object.keys(_refIds);
+    for (var _k = 0; _k < _ids.length; _k += 30) {
+      var _es = await db.collection('emailLog').where('relatedContactId', 'in', _ids.slice(_k, _k + 30)).get();
+      _es.forEach(function (d) {
+        var e = d.data() || {}, day = _pbTsISO(e.sentAt);
+        if (e.success === false || !day || _PB_MASS_MAIL.test(String(e.type || ''))) return;
+        if (!refEmailLast[e.relatedContactId] || day > refEmailLast[e.relatedContactId]) refEmailLast[e.relatedContactId] = day;
+      });
+    }
+  } catch (e) { console.warn('[524B] email log read failed', e); }
+
   _pbCache = { sessions: sessions, signups: signups, interactions: interactions,
-               contacts: contacts, children: children, feedback: feedback, pap: pap, papServed: papServed, _pipOnly: _pbPipOnly() };
+               contacts: contacts, children: children, feedback: feedback, pap: pap, papServed: papServed, refEmailLast: refEmailLast, _pipOnly: _pbPipOnly() };
   return _pbCache;
 }
 
@@ -72206,6 +72252,7 @@ function _rviClassify(C) {
   var why0 = function (x) {   /* the chart's "not one-to-one help" test, with the reason */
     var r = raw(x), wf = String(r.workflowStep || '').trim(), c = ct(x);
     if (r.source === 'readiness-kiosk') return 'Kiosk check-in';
+    if (_pbRefUnworked(x, C)) return 'Screening-referral case not worked yet (counts once closed, or once the family gets an email, call or meeting)';
     if (wf && wf !== 'caseAdvocacy') return 'System task (' + wf + ')';
     if (c && /@ldahawaii\.org\s*$/i.test(String((c.raw || {}).email || ''))) return 'Staff card';
     if (c && _pcAudience(c.raw).aud === 'prof') {
@@ -72258,7 +72305,7 @@ var _RVI_GROUPS = {
   prof:   ['Tier 1 with a professional', '4.a counts parents and family only, so these rightly don’t count. Most are agency and school contacts. Only if the card is wrong and the person is a parent, fix the Contact type on their card and it counts.', '#0891B2'],
   stud:   ['Tier 1 with a student under 14', 'Students under transition age count toward no interaction measure. Check the contact type and the child’s age.', '#64748B'],
   other:  ['Doesn’t count, and that looks right', 'Tier 2, 3 or 4 work that isn’t one-to-one help, or interactions with professionals.', '#94A3B8'],
-  out:    ['Left out on purpose', 'Kiosk check-ins, system tasks, staff cards, and schools arranging screenings. The chart skips these by design.', '#94A3B8']
+  out:    ['Left out on purpose', 'Kiosk check-ins, system tasks, staff cards, schools arranging screenings, and screening-referral cases nobody has worked yet. The chart skips these by design.', '#94A3B8']
 };
 function _rviHtml() {
   var R = _rviClassify(_rv.C || {});
@@ -76400,6 +76447,7 @@ function _sbCompute(grant) {
   var notIA = function (x) {
     var r = raw(x), wf = String(r.workflowStep || '').trim(), ct = x.contactId && byId[x.contactId];
     if (r.source === 'readiness-kiosk') return true;
+    if (_pbRefUnworked(x, _pbCache)) return true;   /* screening-referral case nobody has worked yet */
     if (wf && wf !== 'caseAdvocacy') return true;
     if (ct && /@ldahawaii\.org\s*$/i.test(String((ct.raw || {}).email || ''))) return true;
     if (ct && _pcAudience(ct.raw).aud === 'prof') {
