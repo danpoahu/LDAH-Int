@@ -6760,7 +6760,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.95-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.96-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -71425,6 +71425,30 @@ function _pbProgress(msg) {
       '<span>' + msg + '</span></div>';
 }
 
+/* Case management and 4.a (Daniel 2026-12-07). Case management stays out of
+   4.b (Nov 25), but a case management family counts toward 4.a (one-to-one
+   help) once the case is WORKED: closed, or staff emailed the family ("count
+   any email to them as worked": the case's lionsAssignedEmailAt stamp, or DAN's
+   email log, not mass mailings), or staff logged a call, email or meeting with
+   them on or after the day the case opened. Used by _sbCompute and the Entry
+   Review's Interactions tab. */
+var _PB_MASS_MAIL = /appeal|membership|newsletter|donat|year-end|digest|daily-report|nudge/i;
+function _pbCaseWorked(x, C) {
+  var r = x.raw || {};
+  if (r.status === 'Closed' || r.caseAdvocacyClosedAt || r.lionsAssignedEmailAt) return true;
+  if (!C._staffLast) {
+    C._staffLast = {};
+    (C.interactions || []).forEach(function (y) {
+      var ry = y.raw || {};
+      if (!y.contactId || !y.date || String(ry.workflowStep || '').trim() || ry.source === 'readiness-kiosk') return;
+      if (!C._staffLast[y.contactId] || y.date > C._staffLast[y.contactId]) C._staffLast[y.contactId] = y.date;
+    });
+  }
+  var c = x.contactId;
+  if (c && C._staffLast[c] && C._staffLast[c] >= x.date) return true;
+  if (c && C.refEmailLast && C.refEmailLast[c] && C.refEmailLast[c] >= x.date) return true;
+  return false;
+}
 async function _pbLoadAll() {
   if (_pbCache) return _pbCache;
   /* Speed (v151.72): the three big collections start reading now, alongside
@@ -71774,8 +71798,25 @@ async function _pbLoadAll() {
     });
   } catch (e) { console.warn('[524B] Parents as Partners read failed', e); }
 
+  /* Emails to case management families, for _pbCaseWorked: only families whose
+     case isn't already closed or stamped, 30 at a time (Daniel 2026-12-07). */
+  var refEmailLast = {};
+  try {
+    var _cmIds = {};
+    interactions.forEach(function (x) { var r = x.raw || {}; if (r.workflowStep === 'caseAdvocacy' && x.contactId && r.status !== 'Closed' && !r.caseAdvocacyClosedAt && !r.lionsAssignedEmailAt) _cmIds[x.contactId] = 1; });
+    var _ids = Object.keys(_cmIds);
+    for (var _k = 0; _k < _ids.length; _k += 30) {
+      var _es = await db.collection('emailLog').where('relatedContactId', 'in', _ids.slice(_k, _k + 30)).get();
+      _es.forEach(function (d) {
+        var e = d.data() || {}, day = _pbTsISO(e.sentAt);
+        if (e.success === false || !day || _PB_MASS_MAIL.test(String(e.type || ''))) return;
+        if (!refEmailLast[e.relatedContactId] || day > refEmailLast[e.relatedContactId]) refEmailLast[e.relatedContactId] = day;
+      });
+    }
+  } catch (e) { console.warn('[524B] email log read failed', e); }
+
   _pbCache = { sessions: sessions, signups: signups, interactions: interactions,
-               contacts: contacts, children: children, feedback: feedback, pap: pap, papServed: papServed, _pipOnly: _pbPipOnly() };
+               contacts: contacts, children: children, feedback: feedback, pap: pap, papServed: papServed, refEmailLast: refEmailLast, _pipOnly: _pbPipOnly() };
   return _pbCache;
 }
 
@@ -72235,8 +72276,13 @@ function _rviClassify(C) {
   var counted = { '4.a': {}, '4.b': {}, 'Y4.a': {} }, nNo = { '4.a': 0, '4.b': 0, 'Y4.a': 0 };
   var rows = X.map(function (x) {
     var r = raw(x), o = { x: x, ch: String(r.channel || ''), owner: String(r.owner || r.createdByName || ''), aud: aud(x), out: why0(x), counts: [] };
-    if (!o.out && isCA(x) && mgmtFam(x)) o.out = 'Case management (counts toward no 524B measure)';
-    if (!o.out) {
+    if (!o.out && isCA(x) && mgmtFam(x)) {
+      var fam0 = o.aud !== 'prof' && o.aud !== 'stud' && o.aud !== 'youth';
+      if (fam0 && _pbCaseWorked(x, C)) o.counts.push('4.a');
+      else o.out = fam0 ? 'Case management not worked yet (counts toward 4.a once closed, or once the family gets an email, call or meeting)' : 'Case management with a non-family contact';
+      o.cm = true;
+    }
+    if (!o.out && !o.cm) {
       if (isCA(x)) o.counts.push('4.b');
       else if (isT1(x) && o.aud !== 'prof' && o.aud !== 'stud' && o.aud !== 'youth') o.counts.push('4.a');
       if (isT1(x) && (o.aud ? o.aud === 'youth' : /youth|student/i.test(String(r.contactType || '') + ' ' + String(x.contactName || '')))) o.counts.push('Y4.a');
@@ -72270,7 +72316,7 @@ var _RVI_GROUPS = {
   prof:   ['Tier 1 with a professional', '4.a counts parents and family only, so these rightly don’t count. Most are agency and school contacts. Only if the card is wrong and the person is a parent, fix the Contact type on their card and it counts.', '#0891B2'],
   stud:   ['Tier 1 with a student under 14', 'Students under transition age count toward no interaction measure. Check the contact type and the child’s age.', '#64748B'],
   other:  ['Doesn’t count, and that looks right', 'Tier 2, 3 or 4 work that isn’t one-to-one help, or interactions with professionals.', '#94A3B8'],
-  out:    ['Left out on purpose', 'Kiosk check-ins, system tasks, staff cards, schools arranging screenings, and case management (Lions screening cases and anything set to management). The chart skips these by design.', '#94A3B8']
+  out:    ['Left out on purpose', 'Kiosk check-ins, system tasks, staff cards, schools arranging screenings, and case management nobody has worked yet (Lions screening cases and anything set to management count toward 4.a once worked). The chart skips these by design.', '#94A3B8']
 };
 function _rviHtml() {
   var R = _rviClassify(_rv.C || {});
@@ -76211,7 +76257,7 @@ var _SB_METHOD = {
   '3.a': 'Attendance at Connect-Gen, Learning Lab and SMART sessions (by title or event type), including recurring sessions.',
   '3.b': 'Attendance at Parent Talk Cafe sessions (title "Parent Talk" or "PTC:").',
   '3.c': 'Tips and Tools or Connect-Gen resource items in the materials handed out on any event.',
-  '4.a': 'Unique parents and family members (by contact; a record with no contact counts once) with a Tier 1 interaction in the period (Neon "Attended" records included), not counting those under 4.b. Left out, as on the CPIR: professionals, students and youth, staff and test cards, kiosk check-ins, workflow tasks, and schools arranging a screening. New = their first Tier 1 interaction ever falls in the period.',
+  '4.a': 'Unique parents and family members (by contact; a record with no contact counts once) with a Tier 1 interaction in the period (Neon "Attended" records included), not counting those under 4.b. Case management families count here once their case is worked (closed, emailed, or a call or meeting logged). Left out, as on the CPIR: professionals, students and youth, staff and test cards, kiosk check-ins, workflow tasks, and schools arranging a screening. New = their first Tier 1 interaction ever falls in the period.',
   '4.b': 'Unique people with a case-advocacy interaction in the period: the case advocacy step or flag, a meeting type, a summary naming an IEP / IFSP / 504 / SFT / eligibility / re-evaluation meeting (Zoom and office too), IEP support, mediation, manifestation or due process. One-off events titled as an IEP / IFSP / 504 meeting count one each, as on the CPIR.',
   '5.a': 'Workgroups, task forces and advisory groups staff sit on. Check 5.a on the Event Summary or One-Off Event for each meeting; each checked meeting counts once. A figure typed here replaces the checked count.',
   '5.b': 'Parents as Partners volunteer network. Check 5.b on events where Parents as Partners volunteers served; the people there count. A figure typed here replaces the checked count.',
@@ -76448,6 +76494,9 @@ function _sbCompute(grant) {
   var mgmtFam = function (x) { return isMgmt(x) || (x.contactId && mgmtCt[x.contactId] && !advCt[x.contactId]); };
   var ca = X.filter(function (x) { return isCA(x) && !notIA(x) && !mgmtFam(x); });
   var ia = X.filter(function (x) { return isT1(x) && !isCA(x) && !notIA(x) && family(x); });
+  /* Worked case management families count as one-to-one help (Daniel 2026-12-07). */
+  var cmWorked = X.filter(function (x) { var r = raw(x); return (r.workflowStep === 'caseAdvocacy' || r.caseAdvocacy === true) && mgmtFam(x) && !notIA(x) && family(x) && _pbCaseWorked(x, _pbCache); });
+  ia = ia.concat(cmWorked);
   var firstT1 = {};
   _pbCache.interactions.forEach(function (x) {
     if (!isT1(x) || !x.contactId || !x.date) return;
