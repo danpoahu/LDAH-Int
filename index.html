@@ -6727,7 +6727,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.79</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.80</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -9552,7 +9552,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
                  shown in applyRolePermissions. -->
             <div style="background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-soft);padding:20px;cursor:pointer;border:2px solid #DB2777;display:none;" id="rv524Card" onclick="cmsBuildRv524()" title="Every event and session behind the 524B Status Chart, checked against the 524B In Depth rules, with a recommendation for each.">
               <div style="font-weight:700;font-size:.92rem;">524B Entry Review</div>
-              <div style="font-size:.78rem;color:var(--text-soft);margin-top:4px;">Every entry behind the 524B chart checked against the 524B In Depth rules: what is there, what is recommended and why, and one click to accept.</div>
+              <div style="font-size:.78rem;color:var(--text-soft);margin-top:4px;">Every event and interaction behind the 524B chart checked against the 524B In Depth rules: what is there, what is recommended and why, and one click to accept.</div>
             </div>
             <!-- Tier & 524B Fix-up (v153.91-STAGE). Gated by uid (TF_EDITORS): no
                  data-roles on purpose, so applyRolePermissions cannot un-hide it. -->
@@ -71286,7 +71286,7 @@ window._rvCanView = function () {
   var me = window.currentUserData || {};
   return !!me.uid && RV_VIEWERS.indexOf(me.uid) !== -1;
 };
-var _rv = { rows: [], show: 'change', q: '', type: '', grant: 'ldah', period: '2025-10-01|2026-09-30', edit: {}, saved: {}, busy: {} };
+var _rv = { tab: 'ev', C: null, rows: [], show: 'change', q: '', type: '', grant: 'ldah', period: '2025-10-01|2026-09-30', edit: {}, saved: {}, busy: {} };
 function _rvEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function _rvBoxes() { return (window._ES_M524 || []).map(function (m) { return m[0]; }); }
 function _rvBoxName(b) { var m = (window._ES_M524 || []).filter(function (x) { return x[0] === b; })[0]; return m ? m[1] : b; }
@@ -71295,6 +71295,7 @@ var _RV_KIND = { ptc: 'Parent Talk Cafe', cg: 'Connect-Gen / Learning Lab', skil
 
 async function _rvLoad() {
   var C = await _pbLoadAll();
+  _rv.C = C;
   var today = _pbTodayISO();
   var rows = [];
   (C.sessions || []).forEach(function (r) {
@@ -71364,6 +71365,7 @@ window.rvSet = function (k, v) { _rv[k] = v; _rvRender(); };
 
 function _rvRender() {
   var body = document.getElementById('rvBody'); if (!body) return;
+  if (_rv.tab === 'ix') { body.innerHTML = _rvTabs() + _rviFilters() + _rviHtml(); return; }
   var scope = _rv.rows.filter(_rvInScope);
   var need = scope.filter(_rvNeeds), cons = scope.filter(function (r) { return r.a.consider.length; }), noted = scope.filter(function (r) { return r.a.notes.length; });
   var okN = scope.length - need.length;
@@ -71395,7 +71397,7 @@ function _rvRender() {
   var MAX = 150;
   list.slice(0, MAX).forEach(function (r) { h += _rvCard(r); });
   if (list.length > MAX) h += '<div style="text-align:center;color:var(--text-soft);font-size:.84rem;padding:10px;">Showing the newest ' + MAX + ' of ' + list.length + '. Search, or accept some, to see the rest.</div>';
-  body.innerHTML = h;
+  body.innerHTML = _rvTabs() + h;
 }
 
 function _rvCard(r) {
@@ -71495,6 +71497,140 @@ window.rvAcceptAll = async function () {
   _pbCache = null; _rvRender();
   if (typeof _showToast === 'function') _showToast('Saved ' + ok + (bad ? ', ' + bad + ' could not be saved' : '') + '.', bad ? '#B45309' : '#15803D');
 };
+
+/* ── 524B Entry Review: Interactions tab (Daniel 2026-12-07) ─────────────
+   Read only. Every interaction in the period, sorted by whether it counts
+   toward 4.a (one-to-one help), 4.b (case advocacy) or Y4.a (youth), and for
+   the ones that don't, why not and how many families each fix would add.
+   The tests mirror the 524B Status Chart's own (_sbCompute, "Interactions:
+   4.a, 4.b, Y4.a"); keep the two in step. Nothing here writes: each row has
+   Open, and the fix is made on the interaction itself. Daniel and Noelani only. */
+var _RVI_ONE2ONE = /phone|email|e-mail|chat|text|office|meeting|zoom|video|letter|mail|in person|walk/i;
+function _rviClassify(C) {
+  var byId = {}; (C.contacts || []).forEach(function (c) { byId[c.id] = c; });
+  var raw = function (x) { return x.raw || {}; };
+  var caRx = /IEP support|IEP meeting|case advocacy|mediation|manifestation|due process/i;
+  var mtgNm = /\b(IEP|IFSP|504|SFT|eligibility|re-?eval(uation)?s?)\b/i, mtgWd = /\b(mtg|meeting|eligibility)\b/i;
+  var attended = function (x) { return /^\s*attended\s*-+/i.test(String(x.type || '')); };
+  var isT1 = function (x) { return x.tier === 'Tier 1' || attended(x); };
+  var isCA = function (x) {
+    var r = raw(x), sm = String(x.summary || r.summary || '');
+    return r.workflowStep === 'caseAdvocacy' || r.caseAdvocacy === true || (!!r.meetingType && r.meetingType !== 'none') ||
+           caRx.test(String(r.summary == null ? '' : r.summary) + ' ' + String(r.interactionType == null ? '' : r.interactionType)) ||
+           (mtgNm.test(sm) && mtgWd.test(sm)) || (attended(x) && mtgNm.test(String(x.type || '')));
+  };
+  var ct = function (x) { return x.contactId && byId[x.contactId]; };
+  var aud = function (x) { var c = ct(x); return c ? _pcAudience(c.raw).aud : ''; };
+  var why0 = function (x) {   /* the chart's "not one-to-one help" test, with the reason */
+    var r = raw(x), wf = String(r.workflowStep || '').trim(), c = ct(x);
+    if (r.source === 'readiness-kiosk') return 'Kiosk check-in';
+    if (wf && wf !== 'caseAdvocacy') return 'System task (' + wf + ')';
+    if (c && /@ldahawaii\.org\s*$/i.test(String((c.raw || {}).email || ''))) return 'Staff card';
+    if (c && _pcAudience(c.raw).aud === 'prof') {
+      var t0 = [x.summary, r.summary, r.notes].join(' ');
+      if (/screen/i.test(t0) && /schedul|\bPOC\b|consent|screening date|screening services|request(ing)? (for )?screening/i.test(t0)) return 'A school arranging a screening (outreach)';
+    }
+    return '';
+  };
+  var p = _rv.period.split('|');
+  var X = (C.interactions || []).filter(function (x) {
+    if (!x.date || x.date < p[0] || x.date > p[1]) return false;
+    if (_rv.grant === 'ldah' && x.pip) return false;
+    if (_rv.grant === 'pip' && !x.pip) return false;
+    return true;
+  });
+  var counted = { '4.a': {}, '4.b': {}, 'Y4.a': {} }, nNo = { '4.a': 0, '4.b': 0, 'Y4.a': 0 };
+  var rows = X.map(function (x) {
+    var r = raw(x), o = { x: x, ch: String(r.channel || ''), owner: String(r.owner || r.createdByName || ''), aud: aud(x), out: why0(x), counts: [] };
+    if (!o.out) {
+      if (isCA(x)) o.counts.push('4.b');
+      else if (isT1(x) && o.aud !== 'prof' && o.aud !== 'stud' && o.aud !== 'youth') o.counts.push('4.a');
+      if (isT1(x) && (o.aud ? o.aud === 'youth' : /youth|student/i.test(String(r.contactType || '') + ' ' + String(x.contactName || '')))) o.counts.push('Y4.a');
+    }
+    o.counts.forEach(function (m) { if (x.contactId) counted[m][x.contactId] = 1; else nNo[m]++; });
+    return o;
+  });
+  /* Why the rest don't count, and what would count if it were fixed. */
+  rows.forEach(function (o) {
+    var x = o.x, r = raw(x), sm = String(x.summary || r.summary || '') + ' ' + String(r.notes || '');
+    if (o.counts.length || o.out) return;
+    if (/^\s*$/.test(x.tier || '') && !attended(x)) { o.g = 'notier'; o.gain = ''; return; }
+    var sm1 = String(x.summary || r.summary || '');
+    if (mtgNm.test(sm1) && o.aud !== 'prof' && x.tier !== 'Tier 2' && !/connect[\s-]*gen|learning lab|talk caf|\bPTC\b|\bCG\b|workshop|training|flyer/i.test(sm1)) { o.g = 'iep'; o.gain = '4.b'; return; }
+    if (!isT1(x)) {
+      if (_RVI_ONE2ONE.test(o.ch) && x.contactId && o.aud !== 'prof') { o.g = 'tier'; o.gain = o.aud === 'youth' ? 'Y4.a' : o.aud === 'stud' ? '' : '4.a'; return; }
+      o.g = 'other'; o.gain = ''; return;
+    }
+    if (o.aud === 'prof') { o.g = 'prof'; o.gain = ''; return; }
+    if (o.aud === 'stud') { o.g = 'stud'; o.gain = ''; return; }
+    o.g = 'other'; o.gain = '';
+  });
+  rows.forEach(function (o) { o.newFam = !!(o.gain && (!o.x.contactId || !counted[o.gain][o.x.contactId])); });
+  var uniqN = function (m) { return Object.keys(counted[m]).length + nNo[m]; };
+  return { rows: rows, total: X.length, now: { '4.a': uniqN('4.a'), '4.b': uniqN('4.b'), 'Y4.a': uniqN('Y4.a') } };
+}
+var _RVI_GROUPS = {
+  tier:   ['Logged at another tier, but looks like one-to-one help', 'A phone call, email or meeting with one family, logged as Tier 2, 3 or 4. If it was help for that family, Tier 1 counts it toward 4.a (or Y4.a for youth 14+).', '#DC2626'],
+  iep:    ['Mentions an IEP, 504, IFSP or eligibility, but isn’t counted as case advocacy', 'The summary names a meeting type, but not in a way the chart recognises (it needs words like “IEP meeting”), and case advocacy isn’t ticked. If staff supported the family at the meeting, tick case advocacy or set the meeting type and it counts toward 4.b.', '#7C3AED'],
+  notier: ['No tier', 'The type isn’t a tier (Follow-up, Data review, Volunteer Application and so on). Most are staff tasks and rightly count for nothing. Only change one if it was really help for a family: set its type to Tier 1.', '#F59E0B'],
+  prof:   ['Tier 1 with a professional', '4.a counts parents and family only, so these rightly don’t count. Most are agency and school contacts. Only if the card is wrong and the person is a parent, fix the Contact type on their card and it counts.', '#0891B2'],
+  stud:   ['Tier 1 with a student under 14', 'Students under transition age count toward no interaction measure. Check the contact type and the child’s age.', '#64748B'],
+  other:  ['Doesn’t count, and that looks right', 'Tier 2, 3 or 4 work that isn’t one-to-one help, or interactions with professionals.', '#94A3B8'],
+  out:    ['Left out on purpose', 'Kiosk check-ins, system tasks, staff cards, and schools arranging screenings. The chart skips these by design.', '#94A3B8']
+};
+function _rviHtml() {
+  var R = _rviClassify(_rv.C || {});
+  var gs = {}; R.rows.forEach(function (o) { var g = o.out ? 'out' : o.g; if (!g) return; (gs[g] = gs[g] || []).push(o); });
+  var gainBy = { '4.a': {}, '4.b': {}, 'Y4.a': {} }, gainNo = { '4.a': 0, '4.b': 0, 'Y4.a': 0 };
+  ['tier', 'iep'].forEach(function (g) { (gs[g] || []).forEach(function (o) { if (!o.newFam) return; if (o.x.contactId) gainBy[o.gain][o.x.contactId] = 1; else gainNo[o.gain]++; }); });
+  var gain = function (m) { return Object.keys(gainBy[m]).length + gainNo[m]; };
+  var countN = R.rows.filter(function (o) { return o.counts.length; }).length;
+  var tile = function (label, val, sub, color) {
+    return '<div style="background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-soft);padding:12px 16px;border-top:4px solid ' + color + ';"><div style="font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;color:#64748B;font-weight:700;">' + label + '</div><div style="font-size:1.6rem;font-weight:800;color:#0F172A;line-height:1.2;">' + val + '</div><div style="font-size:.76rem;color:var(--text-soft);">' + sub + '</div></div>';
+  };
+  var h = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:14px;">'
+    + tile('Interactions reviewed', R.total, countN + ' count toward 4.a, 4.b or Y4.a', '#7C3AED')
+    + tile('4.a families', R.now['4.a'] + (gain('4.a') ? ' <span style="font-size:1rem;color:#15803D;">+' + gain('4.a') + '</span>' : ''), 'one-to-one help now, + possible if fixed', '#15803D')
+    + tile('4.b families', R.now['4.b'] + (gain('4.b') ? ' <span style="font-size:1rem;color:#15803D;">+' + gain('4.b') + '</span>' : ''), 'case advocacy from interactions (IEP-meeting events add more on the chart), + possible if fixed', '#15803D')
+    + tile('Y4.a youth', R.now['Y4.a'] + (gain('Y4.a') ? ' <span style="font-size:1rem;color:#15803D;">+' + gain('Y4.a') + '</span>' : ''), 'youth 14+ now, + possible if fixed', '#15803D')
+    + '</div>';
+  h += '<div style="font-size:.8rem;color:var(--text-soft);margin:-4px 0 12px;">Read only: nothing on this tab changes a record. The green + is the most each measure could gain: new families only, if every interaction in the groups below really was what it looks like. Press <b>Open</b> to check one and fix it on the interaction itself. Numbers are the same rules as the 524B Status Chart, so they can differ slightly from it when a filter (island, partner) is set there.</div>';
+  var q = _rv.q.toLowerCase().trim();
+  ['tier', 'iep', 'prof', 'notier', 'stud', 'other', 'out'].forEach(function (g) {
+    var L = (gs[g] || []).filter(function (o) { var x = o.x; return !q || (x.contactName + ' ' + x.summary + ' ' + x.date + ' ' + o.owner).toLowerCase().indexOf(q) !== -1; });
+    if (!L.length) return;
+    L.sort(function (a, b) { return String(b.x.date).localeCompare(String(a.x.date)); });
+    var G = _RVI_GROUPS[g], fam = {}; L.forEach(function (o) { if (o.newFam) fam[o.x.contactId || o.x.id] = 1; });
+    var nf = Object.keys(fam).length;
+    var open = _rv.ixOpen === g;
+    h += '<details' + (open ? ' open' : '') + ' ontoggle="if(this.open)_rv.ixOpen=\'' + g + '\'" style="background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-soft);margin-bottom:10px;border-left:5px solid ' + G[2] + ';">'
+      + '<summary style="cursor:pointer;padding:12px 16px;font-weight:700;">' + _rvEsc(G[0]) + ' <span style="font-weight:600;color:var(--text-soft);">· ' + L.length + ' interaction' + (L.length === 1 ? '' : 's') + (nf ? ' · up to ' + nf + ' new famil' + (nf === 1 ? 'y' : 'ies') : '') + '</span></summary>'
+      + '<div style="padding:0 16px 12px;"><div style="font-size:.82rem;color:var(--text-soft);margin-bottom:8px;">' + _rvEsc(G[1]) + '</div><div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:.82rem;">'
+      + '<tr style="text-align:left;color:#475569;"><th style="padding:5px 6px;">Date</th><th style="padding:5px 6px;">Family / contact</th><th style="padding:5px 6px;">Summary</th><th style="padding:5px 6px;">Type</th><th style="padding:5px 6px;">Channel</th><th style="padding:5px 6px;">Staff</th><th style="padding:5px 6px;">Would count</th><th></th></tr>';
+    var MAX = 200;
+    L.slice(0, MAX).forEach(function (o) {
+      var x = o.x;
+      h += '<tr style="border-top:1px solid #E2E8F0;vertical-align:top;"><td style="padding:5px 6px;white-space:nowrap;">' + _rvEsc(x.date) + '</td><td style="padding:5px 6px;">' + _rvEsc(x.contactName || '(no contact)') + (o.aud ? ' <span style="color:#64748B;font-size:.74rem;">(' + _rvEsc({ pu: 'parent', pt: 'parent', prof: 'professional', stud: 'student', youth: 'youth' }[o.aud] || o.aud) + ')</span>' : '') + '</td>'
+        + '<td style="padding:5px 6px;max-width:340px;">' + _rvEsc(String(x.summary || '').slice(0, 140)) + (g === 'out' ? ' <span style="color:#64748B;">— ' + _rvEsc(o.out) + '</span>' : '') + '</td>'
+        + '<td style="padding:5px 6px;">' + _rvEsc(x.type || '—') + '</td><td style="padding:5px 6px;">' + _rvEsc(o.ch || '—') + '</td><td style="padding:5px 6px;">' + _rvEsc(o.owner) + '</td>'
+        + '<td style="padding:5px 6px;white-space:nowrap;font-weight:700;color:' + (o.newFam ? '#15803D' : '#94A3B8') + ';">' + (o.gain ? _rvEsc(o.gain) + (o.newFam ? ' (new)' : ' (already counted)') : '') + '</td>'
+        + '<td style="padding:5px 6px;"><button class="btn btn-ghost" style="font-size:.76rem;padding:3px 9px;" onclick="viewInteraction(\'' + _rvEsc(x.id) + '\')">Open</button></td></tr>';
+    });
+    h += '</table></div>' + (L.length > MAX ? '<div style="text-align:center;color:var(--text-soft);font-size:.8rem;padding:6px;">Showing the newest ' + MAX + ' of ' + L.length + '. Search to narrow it.</div>' : '') + '</div></details>';
+  });
+  return h;
+}
+function _rviFilters() {
+  var sel = 'padding:6px 8px;border:1px solid #CBD5E1;border-radius:8px;font-size:.85rem;background:#fff;';
+  return '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">'
+    + '<select style="' + sel + '" onchange="rvSet(\'grant\',this.value)">' + [['ldah', 'Hawaii PTI'], ['pip', 'Pacific Island PTI'], ['both', 'Both grants']].map(function (o) { return '<option value="' + o[0] + '"' + (_rv.grant === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'
+    + '<select style="' + sel + '" onchange="rvSet(\'period\',this.value)">' + [['2025-10-01|2026-09-30', 'Oct 2025 – Sep 2026'], ['2026-10-01|2027-09-30', 'Oct 2026 – Sep 2027'], ['2025-10-01|2027-09-30', 'Oct 2025 – Sep 2027']].map(function (o) { return '<option value="' + o[0] + '"' + (_rv.period === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'
+    + '<input type="search" placeholder="Search a family, summary, date or staff" value="' + _rvEsc(_rv.q) + '" oninput="_rv.q=this.value;clearTimeout(window._rvQT);window._rvQT=setTimeout(_rvRender,250)" style="' + sel + 'min-width:240px;"></div>';
+}
+function _rvTabs() {
+  var b = function (k, label) { var on = (_rv.tab || 'ev') === k; return '<button type="button" onclick="rvSet(\'tab\',\'' + k + '\')" style="font:inherit;font-weight:700;font-size:.88rem;padding:8px 18px;border:none;border-radius:999px;cursor:pointer;background:' + (on ? '#DB2777' : '#fff') + ';color:' + (on ? '#fff' : '#334155') + ';box-shadow:var(--shadow-soft);">' + label + '</button>'; };
+  return '<div style="display:flex;gap:8px;margin-bottom:12px;">' + b('ev', 'Events') + b('ix', 'Interactions (4.a, 4.b, Y4.a)') + '</div>';
+}
 
 /* ── Tier & 524B Fix-up (v153.91-STAGE, Daniel 2026-10-29) ────────────────────
    One page to put every event right: left, every event and session ever entered
