@@ -6727,7 +6727,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.94</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.95</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -67760,6 +67760,86 @@ window.prExportCsv = function() {
           if (kpm) kpm.kids[id + '|' + _kn(nm)] = 1;
         });
       });
+      /* Referral and follow-up services (Daniel 2026-12-08). Referral services =
+         referrals whose family was sent the results email: the screening results
+         email (resultsSentAt) or, for Lions families, the assigned-family email /
+         intro email / a staff email logged on the card. Follow-up services =
+         referrals whose parent called or wrote back, or whom staff reached and
+         helped connect to services, read from the case notes (interactions and the
+         case's own notes). Voicemails, bounced emails and our own outgoing emails
+         do not count. Same unit as "referrals made" (each screening that did not
+         pass), in the month of the screening. */
+      var _fx = {
+        VM: /voice ?mail|\bvm\b|left (a )?(voice )?message|no answer|not in service|disconnected|did not answer|unable to reach|no response|mailbox|wrong number|busy signal|not available/i,
+        BOUNCE: /undeliver|delivery (status|failure|has failed|incomplete)|mailer-daemon|postmaster|address not found|could not be delivered|bounced|be delivered|wasn.t found|not found|message blocked|rejected|does not exist|doesn.t exist/i,
+        STAFF: /My name is\s+\w+(\s+\w+)?\s+(from|with)|Aloha e |This is \w+ (from|with) the School|^\W*\S*\s*\n?\s*E\/T/i,
+        FROM: /\bwrote:|From: (?!.*LDAH)/,
+        INB: /\bE\/F\b|\bC\/F\b|Parent to |\bwrote:|returned (my |the )?call|returning (my |the )?call|called (MD|LK|me|us|back)|responded|response (back|to)|replied|calling (bc|because|to)/i,
+        POS: /shared|stated|explained|\bsaid\b|confirm|appointment|apt\b|optomet|ophthalm|eye doctor|eye exam|pediatric|\bPCP\b|glasses|evaluation|spoke|talked|\b(mom|mother|dad|father|parent|grandmother|guardian) (has|had|is|was|will|did|took|received|agreed)|received the results|no further follow|okay to follow|ok to follow|needed a copy|child.s doctor|has not taken/i,
+        STRONG: /shared|stated|explained|\bsaid\b|confirmed|appointment|optomet|eye doctor|pediatric|glasses|spoke|talked/i
+      };
+      var _fuEntry = function (e) {
+        e = String(e || '').replace(/Edited directly \(admin\)/g, '');
+        if (_fx.BOUNCE.test(e)) return false;
+        if (_fx.STAFF.test(e) && !_fx.FROM.test(e)) return false;
+        if (_fx.INB.test(e)) return true;
+        if (/\b(C\/T|T\/C)\b/.test(e) || !/\bE\/T\b/.test(e)) {
+          if (_fx.POS.test(e) && !(_fx.VM.test(e) && !_fx.STRONG.test(e)) && !/^\W*(E\/T)/.test(e)) return true;
+        }
+        return false;
+      };
+      var _fuKind = function (x) {
+        var sum = String(x.summary || ''), nts = String(x.notes || '');
+        if (x.workflowStep === 'lionsParentContact' || x.interactionType === 'Find Parent Contact' || x.workflowStep === 'asqSendToFamily') return 'other';
+        if ((sum + ' ' + nts).indexOf('first-contact email sent by the system') >= 0) return 'mail';
+        var parts = nts.split('---'); parts[0] = sum + ' \n ' + parts[0];
+        if (parts.some(_fuEntry)) return 'fu';
+        if (x.channel === 'Email') return 'mail';
+        if (/Phone/.test(String(x.channel || ''))) return 'call';
+        return 'other';
+      };
+      var _refList = [];
+      Object.keys(allContacts).forEach(function (id) {
+        var c = allContacts[id];
+        (Array.isArray(c.screenings) ? c.screenings : []).forEach(function (sc) {
+          if (!sc || sc.notScreening) return;
+          var isL = String(sc.source || '') === 'lions-screening';
+          if (isL && !_komLions) return;
+          var sdt = _komScreeningDate(sc); if (!sdt || !perMonth[sdt.slice(0, 7)]) return;
+          var n = 0, ty = String(sc.screeningType || '').toLowerCase();
+          if (ty === 'hearing' || ty === 'vision') { if (String(sc.outcome || '').toLowerCase() === 'refer') n = 1; }
+          else if (sc.results) {
+            var r = sc.results, ab = sc.absent || {}, oae = ((r.hearing || {}).oae) || {}, dist = ((r.vision || {}).distance) || {};
+            if (!ab.hearing && (oae.right === 'Fail' || oae.left === 'Fail')) n++;
+            if (!ab.vision && (dist.right || dist.left) && (dist.right === 'Fail' || dist.left === 'Fail')) n++;
+          }
+          if (n) _refList.push({ cid: id, k: sdt.slice(0, 7), day: sdt.slice(0, 10), n: n, lions: isL, sent: !!(sc.results && sc.results.resultsSentAt) });
+        });
+      });
+      var _ixBy = {}, _refIds = Object.keys(_refList.reduce(function (a, x) { a[x.cid] = 1; return a; }, {}));
+      try {
+        for (var _ci = 0; _ci < _refIds.length; _ci += 30) {
+          var _iq = await db.collection('interactions').where('contactId', 'in', _refIds.slice(_ci, _ci + 30)).get();
+          _iq.forEach(function (idoc) { var ix = idoc.data() || {}; (_ixBy[ix.contactId] = _ixBy[ix.contactId] || []).push(ix); });
+        }
+      } catch (_) { _ixBy = null; }
+      Object.keys(perMonth).forEach(function (k) { perMonth[k].emailed = 0; perMonth[k].noEmail = 0; perMonth[k].followUps = 0; perMonth[k].fuKnown = !!_ixBy; });
+      var _okEmail = function (e) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e || '').trim()); };
+      _refList.forEach(function (rf) {
+        var c = allContacts[rf.cid] || {}, ixs = (_ixBy && _ixBy[rf.cid]) || [];
+        var tsDay = function (t) { var ms = t && t.toMillis ? t.toMillis() : (t && t.seconds ? t.seconds * 1000 : 0); return ms ? new Date(ms - 10 * 3600e3).toISOString().slice(0, 10) : ''; };
+        var after = ixs.filter(function (x) { var d0 = tsDay(x.createdAt); return !d0 || d0 >= rf.day; });
+        var cases = after.filter(function (x) { return x.workflowStep === 'caseAdvocacy'; });
+        var others = after.filter(function (x) { return x.workflowStep !== 'caseAdvocacy'; });
+        var kinds = others.map(_fuKind);
+        var emailed = rf.sent || (rf.lions && (!!c.lionsScreeningIntroSentAt || cases.some(function (x) { return !!x.lionsAssignedEmailAt; }) || kinds.indexOf('mail') >= 0));
+        var fu = kinds.indexOf('fu') >= 0 || cases.some(function (x) { return String(x.notes || '').split('---').slice(1).some(_fuEntry); });
+        var pm = perMonth[rf.k];
+        /* phone calls count too (Daniel 2026-12-08): a logged call to the family, reached or not */
+        if (!emailed && (fu || kinds.indexOf('call') >= 0)) emailed = true;
+        if (emailed) pm.emailed += rf.n; else if (!_okEmail(c.email)) pm.noEmail += rf.n;
+        if (fu) pm.followUps += rf.n;
+      });
       var _lkList = Object.keys(lionsKids).map(function (k) { return lionsKids[k]; });
       var lionsNH = _lkList.filter(function (x) { return x.nh; }).length;
       var lionsNHRef = _lkList.filter(function (x) { return x.nh && x.refer; }).length;
@@ -68007,8 +68087,8 @@ window.prExportCsv = function() {
         ['Participant reach', 'Number of participants served', 'Actual count', f(reach)],
         ['CHW training', 'ASQ-3 training sessions and CHWs trained', 'Actual count', f(pm.training) + ' session' + (pm.training === 1 ? '' : 's') + ', ' + chw + ' CHWs'],
         ['Case management', 'Children referred after screening', 'Actual count', f(m.abnormal)],
-        ['Referral services', 'Referrals made to KOM', 'Actual count', f(pm.refs)],
-        ['Follow-up services', 'Referrals completed and pending', 'Actual count', f(m.connected) + ' completed, ' + f(Math.max(0, m.abnormal - m.connected)) + ' pending'],
+        ['Referral services', 'Referred families sent the results email or called', 'Actual count', f(pm.emailed || 0) + ' of ' + f(pm.refs) + ((pm.noEmail || 0) ? ' (' + f(pm.noEmail) + ' no email on file)' : '')],
+        ['Follow-up services', 'Parents who called back or got help connecting to services', 'Actual count', pm.fuKnown === false ? '—' : f(pm.followUps || 0)],
         ['Fiscal accountability', 'Monthly invoices and payments', '$100,000 total agreement', '<input type="text" id="kom_fis_' + k + '" value="' + rsEscape(String(mm.fiscal || '')) + '" placeholder="e.g. Invoice #, $ amount" style="width:150px;font:inherit;padding:2px 4px;border:1px solid #CBD5E1;border-radius:4px;">']
       ];
       rows.forEach(function (r, i) {
@@ -68036,7 +68116,7 @@ window.prExportCsv = function() {
       + '</div>';
     h += '<div class="cd-back-print-hide" style="margin-top:10px;display:flex;align-items:center;gap:10px;">'
       + '<button class="btn btn-primary" style="font-size:.85rem;padding:7px 16px;" onclick="cmsKomSaveTemplate(\'' + lastK + '\')">Save fiscal entries and summary</button>'
-      + '<span id="komTplNote" style="font-size:.8rem;color:var(--text-soft);">Counts follow the dashboard: children referred = children with a hearing or vision screening that did not pass; completed = those whose family has a case; referrals made = screenings that did not pass.</span></div>';
+      + '<span id="komTplNote" style="font-size:.8rem;color:var(--text-soft);">Counts follow the dashboard: children referred = children with a hearing or vision screening that did not pass; referral services = referrals whose family was sent the results email or called; follow-up services = referrals whose parent called or wrote back, or was helped to connect to services, from the case notes.</span></div>';
     return h;
   }
   window.cmsKomSaveTemplate = async function (lastK) {
