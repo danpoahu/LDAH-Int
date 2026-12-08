@@ -6760,7 +6760,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.98-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.99-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -9949,6 +9949,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
             <span id="asqSplit" style="font-size:.84rem;color:var(--cm-head);margin-right:14px;"></span>
             <span id="asqGeneratedAt" style="font-size:.78rem;color:var(--text-soft);"></span>
           </div>
+          <div id="asqTabs" style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px;"></div>
           <div class="cmr-card cmr-filters">
             <label>Screened from<input type="date" id="asqFrom" onchange="asqRender()"></label>
             <label>Screened to<input type="date" id="asqTo" onchange="asqRender()"></label>
@@ -9987,6 +9988,8 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
               <b>Updates live.</b> When someone else marks a child, this page changes on its own.
             </div>
           </div>
+          <div id="asqFamPane" style="display:none;"></div>
+          <div id="asqLibPane" style="display:none;"></div>
         </div>
 
         <!-- Hawaii PTI Board Report (in-grid; Super Admin only).
@@ -78227,6 +78230,7 @@ function _asqShape(contacts, recs, today, visible) {
         results: Array.isArray(rec.results) ? rec.results : [],
         familyWants: rec.familyWants || '', familyTaskOwner: rec.familyTaskOwner || '',
         familyTaskId: rec.familyTaskId || '', sentDay: rec.sentDay || '',
+        family: rec.family || null,   /* ASQ family questionnaire send (2026-12-07) */
         history: Array.isArray(rec.history) ? rec.history.slice().reverse() : []
       });
     });
@@ -78285,6 +78289,9 @@ window.cmsBuildAsqReport = async function (opts) {
     if (body) body.style.display = 'none';
     if (main) main.style.display = '';
     asqRender();
+    _asqRenderTabs();
+    if (_asqTab === 'family' && typeof asqFamRender === 'function' && _asqForms) asqFamRender();
+    if (_asqTab !== 'enter') { document.querySelectorAll('#asqReportInGrid .cmr-filters').forEach(function (el) { el.style.display = 'none'; }); if (main) main.style.display = 'none'; }
     _asqRows.forEach(function (r) { if (_open.indexOf(r.key) !== -1) asqToggle(r.i); });
     var st = document.getElementById('asqGeneratedAt');
     if (st) st.textContent = (opts.quiet ? 'Updated live ' : 'Generated ') + new Date().toLocaleString();
@@ -78296,6 +78303,280 @@ window.cmsBuildAsqReport = async function (opts) {
 };
 
 window.cmsCloseAsqReport = function () { _cmsShowOnlyReport(null); };
+
+/* ── ASQ family questionnaires: tabs on the ASQ Management report (Daniel 2026-12-07)
+   1 Enter in ASQ Online (Dustin's list, unchanged) · 2 Send to families · 3 Questionnaire library.
+   LDAH holds the ASQ-3 / ASQ:SE-2 rights; Super Admins load each questionnaire's
+   wording, age window and cut-offs from LDAH's kit into asqForms (tab 3). Tab 2
+   sends each family a private link (Cloud Function asqFamilySend) to
+   www.ldahawaii.org/asq.html; the answers come back scored (submitAsqFamilyForm)
+   with a review task. Age and form picking mirror W2 functions/asqFamily.js. */
+var ASQ_FAM_SEND_URL = 'https://us-central1-ldah-932d5.cloudfunctions.net/asqFamilySend';
+var _asqTab = 'enter', _asqForms = null, _asqFamSel = {}, _asqFamQ = { school: '', status: 'ready', q: '' };
+var _ASQ3_AREAS = [['com', 'Communication'], ['gm', 'Gross Motor'], ['fm', 'Fine Motor'], ['ps', 'Problem Solving'], ['psoc', 'Personal-Social']];
+function _asqFamAge(bd, on) {
+  var re = /^\d{4}-\d{2}-\d{2}$/;
+  if (!re.test(bd || '') || !re.test(on || '')) return null;
+  var b = bd.split('-').map(Number), t = on.split('-').map(Number), onMs = Date.UTC(t[0], t[1] - 1, t[2]);
+  var anniv = function (k) { var y = b[0] + Math.floor((b[1] - 1 + k) / 12), m = ((b[1] - 1 + k) % 12 + 12) % 12, last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate(); return Date.UTC(y, m, Math.min(b[2], last)); };
+  var months = (t[0] - b[0]) * 12 + (t[1] - b[1]);
+  if (anniv(months) > onMs) months -= 1;
+  if (months < 0) return null;
+  return { months: months, days: Math.round((onMs - anniv(months)) / 864e5) };
+}
+function _asqFamMd(s) { var m = /^(\d{1,2})\s*:\s*(\d{1,2})$/.exec(String(s || '').trim()); return m ? +m[1] * 100 + +m[2] : null; }
+function _asqFamPick(age) {
+  if (!age || !_asqForms) return [];
+  var a = age.months * 100 + age.days, by = {};
+  _asqForms.forEach(function (f) {
+    if (f.active === false) return;
+    var lo = _asqFamMd(f.ageFrom), hi = _asqFamMd(f.ageTo);
+    if (lo === null || hi === null || a < lo || a > hi) return;
+    if (!by[f.tool]) by[f.tool] = f;
+  });
+  return Object.keys(by).sort().map(function (k) { return by[k]; });
+}
+function _asqFamLabel(f) { return f.tool + ' ' + (f.label || (f.interval + ' month')); }
+async function _asqFamLoadForms(force) {
+  if (_asqForms && !force) return _asqForms;
+  var s = await db.collection('asqForms').get(), out = [];
+  s.forEach(function (d) { out.push(Object.assign({ id: d.id }, d.data() || {})); });
+  out.sort(function (a, b) { return String(a.tool).localeCompare(String(b.tool)) || (+a.interval || 0) - (+b.interval || 0); });
+  _asqForms = out;
+  return out;
+}
+function _asqIsSuper() { var me = window.currentUserData || {}; return me.role === 'superAdmin'; }
+function _asqRenderTabs() {
+  var host = document.getElementById('asqTabs'); if (!host) return;
+  var b = function (k, label) {
+    var on = _asqTab === k;
+    return '<button type="button" onclick="asqSetTab(\'' + k + '\')" style="font:inherit;font-weight:700;font-size:.86rem;padding:8px 16px;border:none;border-radius:999px;cursor:pointer;background:' + (on ? '#9D174D' : '#fff') + ';color:' + (on ? '#fff' : '#334155') + ';box-shadow:var(--shadow-soft);">' + label + '</button>';
+  };
+  host.innerHTML = b('enter', '1 · Enter in ASQ Online') + b('family', '2 · Send to families') + (_asqIsSuper() ? b('library', '3 · Questionnaire library') : '');
+}
+window.asqSetTab = async function (t) {
+  _asqTab = t;
+  _asqRenderTabs();
+  var show = function (id, on) { var el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+  var enter = t === 'enter';
+  document.querySelectorAll('#asqReportInGrid .cmr-filters').forEach(function (el) { el.style.display = enter ? '' : 'none'; });
+  show('asqMain', enter && (_asqRows || []).length); show('asqFamPane', t === 'family'); show('asqLibPane', t === 'library');
+  if (enter) return;
+  var pane = document.getElementById(t === 'family' ? 'asqFamPane' : 'asqLibPane');
+  pane.innerHTML = '<div class="cmr-card" style="padding:24px;text-align:center;color:var(--text-soft);">Loading&hellip;</div>';
+  try { await _asqFamLoadForms(); } catch (e) { pane.innerHTML = '<div class="cmr-card" style="padding:24px;color:#DC2626;">Could not load the questionnaires: ' + rsEscape(e.message || e) + '</div>'; return; }
+  if (t === 'family') asqFamRender(); else asqLibRender();
+};
+
+/* ── Tab 2: Send to families ── */
+function _asqFamRows() {
+  var today = _asqToday || _cmrHstDay(new Date());
+  return (_asqRows || []).filter(function (r) { return r.status !== 'notNeeded' && !r.over && r.birthdate; }).map(function (r) {
+    var age = _asqFamAge(r.birthdate, today), forms = _asqFamPick(age), fam = r.family || null;
+    var st = !fam ? 'ready' : fam.status === 'returned' ? 'returned' : fam.status === 'reviewed' ? 'reviewed' : 'sent';
+    return { r: r, age: age, forms: forms, fam: fam, st: st };
+  });
+}
+window.asqFamSet = function (k, v) { _asqFamQ[k] = v; asqFamRender(); };
+window.asqFamTick = function (key, on) { if (on) _asqFamSel[key] = 1; else delete _asqFamSel[key]; var n = Object.keys(_asqFamSel).length, b = document.getElementById('asqFamSendBtn'); if (b) { b.textContent = 'Send to ' + n + ' selected famil' + (n === 1 ? 'y' : 'ies'); b.disabled = !n; } };
+window.asqFamRender = function () {
+  var pane = document.getElementById('asqFamPane'); if (!pane) return;
+  var all = _asqFamRows(), q = _asqFamQ;
+  var cnt = { ready: 0, sent: 0, returned: 0, reviewed: 0, noform: 0, flag: 0 };
+  all.forEach(function (x) { cnt[x.st]++; if (x.st === 'ready' && !x.forms.length) cnt.noform++; if (x.fam && x.fam.flag) cnt.flag++; });
+  var schools = {}; all.forEach(function (x) { if (x.r.school) schools[x.r.school] = 1; });
+  var list = all.filter(function (x) {
+    if (q.school && x.r.school !== q.school) return false;
+    if (q.status && q.status !== 'all' && x.st !== q.status) return false;
+    if (q.q && (x.r.child + ' ' + x.r.parent + ' ' + x.r.school).toLowerCase().indexOf(q.q.toLowerCase()) === -1) return false;
+    return true;
+  });
+  var kpi = function (label, n, sub, color, st) {
+    return '<div class="cmr-kpi click' + (q.status === st ? ' on' : '') + '" onclick="asqFamSet(\'status\',\'' + st + '\')" style="border-left-color:' + color + '"><div class="n" style="color:' + color + '">' + n + '</div><div class="l">' + label + '<br>' + sub + '</div></div>';
+  };
+  var h = '';
+  if (!_asqForms.length) h += '<div class="cmr-card" style="padding:14px 16px;margin-bottom:14px;background:#FFFBEB;border-left:4px solid #F59E0B;"><b>No questionnaires loaded yet.</b> ' + (_asqIsSuper() ? 'Open <a href="#" onclick="asqSetTab(\'library\');return false;">3 · Questionnaire library</a> and add each ASQ-3 and ASQ:SE-2 questionnaire from LDAH’s kit.' : 'A Super Admin adds them in the Questionnaire library.') + ' Until then nothing can be sent.</div>';
+  h += '<div class="cmr-kpis">' + kpi('Ready to send', cnt.ready, cnt.noform ? cnt.noform + ' with no questionnaire for their age' : 'birthdate and age OK', '#1D4ED8', 'ready') +
+    kpi('Waiting on family', cnt.sent, 'reminders at day 7 and 14', '#B45309', 'sent') +
+    kpi('Returned', cnt.returned, cnt.flag ? cnt.flag + ' need follow-up' : 'ready to review', '#047857', 'returned') +
+    kpi('Reviewed', cnt.reviewed, 'done', '#334155', 'reviewed') + '</div>';
+  var sel = 'padding:6px 8px;border:1px solid #CBD5E1;border-radius:8px;font-size:.84rem;background:#fff;';
+  var nSel = Object.keys(_asqFamSel).length;
+  h += '<div class="cmr-card" style="padding:12px 14px;margin-bottom:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;">' +
+    '<select style="' + sel + '" onchange="asqFamSet(\'school\',this.value)"><option value="">All schools</option>' + Object.keys(schools).sort().map(function (s) { return '<option' + (q.school === s ? ' selected' : '') + ' value="' + rsEscape(s) + '">' + rsEscape(s) + '</option>'; }).join('') + '</select>' +
+    '<select style="' + sel + '" onchange="asqFamSet(\'status\',this.value)">' + [['ready', 'Ready to send'], ['sent', 'Waiting on family'], ['returned', 'Returned'], ['reviewed', 'Reviewed'], ['all', 'All']].map(function (o) { return '<option value="' + o[0] + '"' + (q.status === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>' +
+    '<input type="search" placeholder="Search a child, parent or school" value="' + rsEscape(q.q) + '" oninput="_asqFamQ.q=this.value;clearTimeout(window._asqFamQT);window._asqFamQT=setTimeout(asqFamRender,250)" style="' + sel + 'min-width:220px;">' +
+    '<span style="flex:1"></span>' +
+    '<button class="btn btn-ghost" style="font-size:.82rem;" onclick="asqFamSend(true)" title="Sends the first selected child’s questionnaire to you, not the family">Send me a test</button>' +
+    '<button class="cmr-solid" id="asqFamSendBtn" onclick="asqFamSend(false)"' + (nSel ? '' : ' disabled') + '>Send to ' + nSel + ' selected famil' + (nSel === 1 ? 'y' : 'ies') + '</button></div>';
+  h += '<div class="cmr-card" style="overflow-x:auto;"><table class="cmr-t"><thead><tr><th><input type="checkbox" title="Select every family shown that can be sent" onchange="asqFamTickAll(this.checked)"></th><th>Child</th><th>Age today</th><th>Questionnaire</th><th>Parent</th><th>Status</th><th></th></tr></thead><tbody>';
+  var MAX = 300;
+  list.slice(0, MAX).forEach(function (x) {
+    var r = x.r, can = x.st === 'ready' && x.forms.length && r.email;
+    var chip = function (t, bg, fg) { return '<span style="display:inline-block;border-radius:999px;padding:2px 10px;font-weight:700;font-size:.74rem;background:' + bg + ';color:' + fg + ';white-space:nowrap;">' + t + '</span>'; };
+    var stc = x.st === 'ready' ? chip('Not sent', '#EFF6FF', '#1D4ED8')
+      : x.st === 'sent' ? chip((x.fam.status === 'reminded' ? 'Reminded ' + (x.fam.lastReminderDay || '') : 'Sent ' + (x.fam.sentDay || '')), '#FFFBEB', '#B45309')
+      : x.st === 'returned' ? chip('Returned ' + (x.fam.returnedDay || '') + (x.fam.flag ? ' · follow-up' : ''), x.fam.flag ? '#FEF2F2' : '#ECFDF5', x.fam.flag ? '#B91C1C' : '#047857')
+      : chip('Reviewed', '#F1F5F9', '#334155');
+    var act = x.st === 'returned' || x.st === 'reviewed'
+      ? '<button class="btn btn-ghost" style="font-size:.76rem;padding:3px 9px;" onclick="asqFamView(\'' + rsEscape(r.key) + '\')">View answers</button>' + (x.st === 'returned' ? ' <button class="cmr-solid" style="font-size:.76rem;padding:3px 9px;" onclick="asqFamReviewed(\'' + rsEscape(r.key) + '\')">Mark reviewed</button>' : '')
+      : '';
+    h += '<tr><td>' + (can ? '<input type="checkbox" ' + (_asqFamSel[r.key] ? 'checked ' : '') + 'onchange="asqFamTick(\'' + rsEscape(r.key) + '\',this.checked)">' : '') + '</td>' +
+      '<td><b>' + rsEscape(r.child) + '</b><div style="font-size:.74rem;color:var(--text-soft);">' + rsEscape(r.srcLabel || r.school || '') + (r.classroom ? ' · ' + rsEscape(r.classroom) : '') + '</div></td>' +
+      '<td style="white-space:nowrap;">' + (x.age ? x.age.months + 'm ' + x.age.days + 'd' : '—') + '</td>' +
+      '<td>' + (x.fam && x.fam.forms ? rsEscape(x.fam.forms.join(' + ')) : x.forms.length ? rsEscape(x.forms.map(_asqFamLabel).join(' + ')) : '<span style="color:#B45309;">None loaded for this age</span>') + '</td>' +
+      '<td>' + rsEscape(r.parent) + '<div style="font-size:.74rem;color:' + (r.email ? 'var(--text-soft)' : '#B45309') + ';">' + (r.email ? rsEscape(r.email) : 'no email: send on paper') + '</div></td>' +
+      '<td>' + stc + '</td><td style="white-space:nowrap;">' + act + '</td></tr>';
+  });
+  if (!list.length) h += '<tr><td colspan="7" style="text-align:center;color:var(--text-soft);padding:18px;">Nothing in this view.</td></tr>';
+  h += '</tbody></table>' + (list.length > MAX ? '<div style="padding:8px;text-align:center;color:var(--text-soft);font-size:.8rem;">Showing ' + MAX + ' of ' + list.length + '. Pick a school to narrow it.</div>' : '') + '</div>';
+  h += '<div class="cmr-card cmr-explain"><b>How it works.</b> Pick families and press Send. Each family gets an email from the system with a private link to their child’s questionnaire, picked by the child’s age today (ASQ-3, plus ASQ:SE-2 when one is loaded for that age). If it isn’t back, DAN emails a reminder at day 7 and day 14, then gives the sender a call task at day 21. When the family sends it, the scores land here and the sender gets a review task (urgent if an area is below its cut-off). Families with no email: print the paper questionnaire from the kit.</div>';
+  pane.innerHTML = h;
+};
+window.asqFamTickAll = function (on) {
+  _asqFamRows().forEach(function (x) {
+    var q = _asqFamQ;
+    if (q.school && x.r.school !== q.school) return;
+    if (x.st !== 'ready' || !x.forms.length || !x.r.email) return;
+    if (on) _asqFamSel[x.r.key] = 1; else delete _asqFamSel[x.r.key];
+  });
+  asqFamRender();
+};
+window.asqFamSend = async function (test) {
+  var keys = Object.keys(_asqFamSel);
+  if (!keys.length) { _showToast('Tick at least one family first.', '#B45309'); return; }
+  var rows = (_asqRows || []).filter(function (r) { return keys.indexOf(r.key) !== -1; });
+  if (test) rows = rows.slice(0, 1);
+  var me = window.currentUserData || {};
+  if (!test && !confirm('Email the questionnaire to ' + rows.length + ' famil' + (rows.length === 1 ? 'y' : 'ies') + ' now?')) return;
+  try {
+    var idToken = await firebase.auth().currentUser.getIdToken();
+    var r = await fetch(ASQ_FAM_SEND_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: idToken, test: !!test, testTo: test ? (me.email || '') : '', items: rows.map(function (x) { return { key: x.key, child: x.child }; }) }) });
+    var j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    var msg = (test ? 'Test sent to ' + (me.email || 'you') : j.sent.length + ' sent') + (j.skipped.length ? ', ' + j.skipped.length + ' skipped (' + j.skipped.map(function (s) { return s.child + ': ' + s.why; }).slice(0, 3).join('; ') + ')' : '');
+    _showToast(msg, j.skipped.length ? '#B45309' : '#15803D');
+    if (!test) { _asqFamSel = {}; await window.cmsBuildAsqReport({ quiet: true }); asqFamRender(); }
+  } catch (e) { _showToast('Could not send: ' + (e.message || e), '#DC2626'); }
+};
+window.asqFamView = async function (key) {
+  var r = (_asqRows || []).filter(function (x) { return x.key === key; })[0]; if (!r || !r.family || !r.family.token) return;
+  var d = await db.collection('asqSends').doc(r.family.token).get(), x = d.data() || {};
+  var zone = function (z) { return { above: ['Above cut-off', '#047857'], monitor: ['Monitor', '#B45309'], below: ['Below cut-off', '#B91C1C'], incomplete: ['Incomplete', '#64748B'], ok: ['Below cut-off (OK)', '#047857'], concern: ['Above cut-off (concern)', '#B91C1C'] }[z] || [z, '#334155']; };
+  var h = '<div style="padding:4px 2px;"><h3 style="margin:0 0 4px;color:#9D174D;">' + rsEscape(r.child) + '</h3><div style="color:var(--text-soft);font-size:.84rem;margin-bottom:10px;">Returned ' + rsEscape(x.submittedDay || '') + ' · sent ' + rsEscape(x.sentDay || '') + ' by ' + rsEscape(x.senderName || '') + '</div>';
+  (x.scores || []).forEach(function (s) {
+    h += '<div style="margin:10px 0;padding:10px 12px;border:1px solid #FBCFE8;border-radius:10px;"><b>' + rsEscape(s.label || s.tool) + '</b>';
+    if (s.tool === 'ASQ:SE-2') { var z = zone(s.zone); h += '<div style="margin-top:6px;">Total <b>' + s.total + '</b> <span style="color:' + z[1] + ';font-weight:700;">' + z[0] + '</span> · ' + s.answered + ' of ' + s.items + ' answered</div>'; }
+    else h += '<table style="width:100%;margin-top:6px;font-size:.84rem;">' + (s.areas || []).map(function (a) { var z = zone(a.zone); return '<tr><td>' + rsEscape(a.name) + '</td><td style="text-align:right;"><b>' + (a.score === null ? '—' : a.score) + '</b></td><td style="color:' + z[1] + ';font-weight:700;padding-left:10px;">' + z[0] + '</td></tr>'; }).join('') + '</table>';
+    var notes = Object.keys((x.answers || {})[s.formId] || {}).filter(function (k) { return /^overall\./.test(k); }).sort();
+    if (notes.length) h += '<div style="margin-top:8px;font-size:.82rem;">' + notes.map(function (k) { var v = x.answers[s.formId][k]; return '<div><b>' + rsEscape(k.replace('overall.', 'Q').replace('.note', ' comment')) + ':</b> ' + rsEscape(String(v)) + '</div>'; }).join('') + '</div>';
+    h += '</div>';
+  });
+  h += '<div style="font-size:.76rem;color:var(--text-soft);">Item-by-item answers are kept on the send record (asqSends).</div></div>';
+  _asqModal(h);
+};
+function _asqModal(inner) {
+  var o = document.getElementById('asqFamModal');
+  if (!o) { o = document.createElement('div'); o.id = 'asqFamModal'; o.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:10005;display:flex;align-items:center;justify-content:center;padding:16px;'; o.onclick = function (e) { if (e.target === o) o.remove(); }; document.body.appendChild(o); }
+  o.innerHTML = '<div style="background:#fff;border-radius:12px;max-width:760px;width:100%;max-height:88vh;overflow:auto;padding:18px 20px;box-shadow:0 10px 40px rgba(0,0,0,.25);">' + inner + '<div style="text-align:right;margin-top:12px;"><button class="btn btn-ghost" onclick="document.getElementById(\'asqFamModal\').remove()">Close</button></div></div>';
+}
+window.asqFamReviewed = async function (key) {
+  var me = window.currentUserData || {}, who = me.displayName || me.email || 'Staff';
+  try {
+    await db.collection('asqRecords').doc(key).set({ family: { status: 'reviewed', reviewedDay: _cmrHstDay(new Date()), reviewedBy: who },
+      history: firebase.firestore.FieldValue.arrayUnion({ at: new Date().toISOString(), by: who, action: 'Family questionnaire reviewed' }),
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    _showToast('Marked reviewed', '#15803D');
+    await window.cmsBuildAsqReport({ quiet: true }); asqFamRender();
+  } catch (e) { _showToast('Could not save: ' + (e.message || e), '#DC2626'); }
+};
+
+/* ── Tab 3: Questionnaire library (Super Admins) ── */
+window.asqLibRender = function () {
+  var pane = document.getElementById('asqLibPane'); if (!pane) return;
+  if (!_asqIsSuper()) { pane.innerHTML = '<div class="cmr-card" style="padding:18px;">Only a Super Admin can manage the questionnaires.</div>'; return; }
+  var h = '<div class="cmr-card" style="padding:14px 16px;margin-bottom:14px;"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;"><b style="flex:1;">Questionnaires families can be sent</b><button class="cmr-solid" onclick="asqLibEdit(\'\')">+ Add questionnaire</button></div>' +
+    '<div style="font-size:.8rem;color:var(--text-soft);margin-top:6px;">Type or paste each questionnaire from LDAH’s ASQ-3 / ASQ:SE-2 kit: its age window (months:days, as printed on the kit), each area’s questions and its cut-off and monitoring scores. A child gets the one whose age window holds their age today.</div></div>';
+  h += '<div class="cmr-card" style="overflow-x:auto;"><table class="cmr-t"><thead><tr><th>Questionnaire</th><th>Age window</th><th>Questions</th><th>Cut-offs</th><th>Active</th><th></th></tr></thead><tbody>';
+  _asqForms.forEach(function (f) {
+    var n = 0; (f.areas || []).forEach(function (a) { n += (a.items || []).length; });
+    var cut = f.tool === 'ASQ:SE-2' ? 'total ' + ((f.total || {}).cutoff == null ? '?' : f.total.cutoff) : (f.areas || []).map(function (a) { return a.cutoff == null || a.cutoff === '' ? '?' : a.cutoff; }).join(' / ');
+    h += '<tr><td><b>' + rsEscape(_asqFamLabel(f)) + '</b></td><td>' + rsEscape(f.ageFrom || '?') + ' to ' + rsEscape(f.ageTo || '?') + '</td><td>' + n + ' + ' + (f.overall || []).length + ' overall</td><td>' + rsEscape(cut) + '</td><td>' + (f.active === false ? 'No' : 'Yes') + '</td>' +
+      '<td><button class="btn btn-ghost" style="font-size:.76rem;padding:3px 9px;" onclick="asqLibEdit(\'' + rsEscape(f.id) + '\')">Edit</button></td></tr>';
+  });
+  if (!_asqForms.length) h += '<tr><td colspan="6" style="text-align:center;color:var(--text-soft);padding:18px;">None yet. Press + Add questionnaire.</td></tr>';
+  pane.innerHTML = h + '</tbody></table></div>';
+};
+window.asqLibEdit = function (id) {
+  var f = (_asqForms || []).filter(function (x) { return x.id === id; })[0] || { tool: 'ASQ-3', active: true, areas: [], overall: [] };
+  var tool = f.tool || 'ASQ-3', inp = 'padding:6px 8px;border:1px solid #CBD5E1;border-radius:8px;font:inherit;font-size:.85rem;';
+  var areaBy = {}; (f.areas || []).forEach(function (a) { areaBy[a.key] = a; });
+  var lines = function (items, pts) { return (items || []).map(function (i) { return i.text + (pts && Array.isArray(i.points) && i.points.join(',') !== '0,5,10' ? ' | ' + i.points.join(',') : ''); }).join('\n'); };
+  var h = '<h3 style="margin:0 0 10px;color:#9D174D;">' + (id ? 'Edit ' + rsEscape(_asqFamLabel(f)) : 'Add a questionnaire') + '</h3>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px;">' +
+    '<label style="font-size:.76rem;font-weight:700;">Tool<select id="alTool" style="' + inp + 'width:100%;" onchange="asqLibToolSwap(this.value)"><option' + (tool === 'ASQ-3' ? ' selected' : '') + '>ASQ-3</option><option' + (tool === 'ASQ:SE-2' ? ' selected' : '') + '>ASQ:SE-2</option></select></label>' +
+    '<label style="font-size:.76rem;font-weight:700;">Interval (months)<input id="alInt" type="number" min="1" max="72" value="' + rsEscape(f.interval || '') + '" style="' + inp + 'width:100%;"></label>' +
+    '<label style="font-size:.76rem;font-weight:700;">Label<input id="alLabel" placeholder="e.g. 30 Month" value="' + rsEscape(f.label || '') + '" style="' + inp + 'width:100%;"></label>' +
+    '<label style="font-size:.76rem;font-weight:700;">Age from (m:d)<input id="alFrom" placeholder="28:16" value="' + rsEscape(f.ageFrom || '') + '" style="' + inp + 'width:100%;"></label>' +
+    '<label style="font-size:.76rem;font-weight:700;">Age to (m:d)<input id="alTo" placeholder="31:15" value="' + rsEscape(f.ageTo || '') + '" style="' + inp + 'width:100%;"></label>' +
+    '<label style="font-size:.76rem;font-weight:700;">Active<select id="alActive" style="' + inp + 'width:100%;"><option value="1"' + (f.active === false ? '' : ' selected') + '>Yes</option><option value="0"' + (f.active === false ? ' selected' : '') + '>No</option></select></label></div>' +
+    '<label style="font-size:.76rem;font-weight:700;display:block;margin-bottom:10px;">Note to the family at the top (optional)<textarea id="alIntro" style="' + inp + 'width:100%;min-height:50px;">' + rsEscape(f.intro || '') + '</textarea></label>' +
+    '<div id="alAreas3" style="display:' + (tool === 'ASQ-3' ? '' : 'none') + ';">' + _ASQ3_AREAS.map(function (ar) {
+      var a = areaBy[ar[0]] || {};
+      return '<div style="border:1px solid #FBCFE8;border-radius:10px;padding:10px;margin-bottom:10px;"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;"><b style="flex:1;">' + ar[1] + '</b>' +
+        '<label style="font-size:.76rem;">Cut-off <input id="alCut_' + ar[0] + '" type="number" step="0.01" value="' + rsEscape(a.cutoff == null ? '' : a.cutoff) + '" style="' + inp + 'width:90px;"></label>' +
+        '<label style="font-size:.76rem;">Top of monitoring zone <input id="alMon_' + ar[0] + '" type="number" step="0.01" value="' + rsEscape(a.monitor == null ? '' : a.monitor) + '" style="' + inp + 'width:90px;"></label></div>' +
+        '<textarea id="alItems_' + ar[0] + '" placeholder="One question per line, in order (usually 6)" style="' + inp + 'width:100%;min-height:110px;margin-top:6px;">' + rsEscape(lines(a.items)) + '</textarea></div>';
+    }).join('') + '</div>' +
+    '<div id="alAreasSE" style="display:' + (tool === 'ASQ:SE-2' ? '' : 'none') + ';"><div style="border:1px solid #FBCFE8;border-radius:10px;padding:10px;margin-bottom:10px;"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;"><b style="flex:1;">Questions</b>' +
+      '<label style="font-size:.76rem;">Cut-off (total) <input id="alSeCut" type="number" value="' + rsEscape(((f.total || {}).cutoff == null ? '' : f.total.cutoff)) + '" style="' + inp + 'width:90px;"></label>' +
+      '<label style="font-size:.76rem;">Monitoring zone starts at <input id="alSeMon" type="number" value="' + rsEscape(((f.total || {}).monitor == null ? '' : f.total.monitor)) + '" style="' + inp + 'width:90px;"></label></div>' +
+      '<div style="font-size:.76rem;color:var(--text-soft);margin-top:4px;">One question per line. Points for Often / Sometimes / Rarely are 0,5,10 unless you add them after a bar, e.g. <code>Question text | 10,5,0</code> for a reversed item, as marked on the kit’s scoring sheet.</div>' +
+      '<textarea id="alSeItems" style="' + inp + 'width:100%;min-height:200px;margin-top:6px;">' + rsEscape(lines((areaBy.se || {}).items, true)) + '</textarea></div></div>' +
+    '<label style="font-size:.76rem;font-weight:700;display:block;">Overall questions (Yes / No with a comment), one per line<textarea id="alOverall" style="' + inp + 'width:100%;min-height:90px;">' + rsEscape(lines(f.overall)) + '</textarea></label>' +
+    '<div id="alErr" style="color:#B91C1C;font-weight:700;min-height:1.2em;margin-top:8px;"></div>' +
+    '<div style="text-align:right;margin-top:6px;"><button class="cmr-solid" onclick="asqLibSave(\'' + rsEscape(id) + '\')">Save questionnaire</button></div>';
+  _asqModal(h);
+};
+window.asqLibToolSwap = function (t) {
+  document.getElementById('alAreas3').style.display = t === 'ASQ-3' ? '' : 'none';
+  document.getElementById('alAreasSE').style.display = t === 'ASQ:SE-2' ? '' : 'none';
+};
+window.asqLibSave = async function (id) {
+  var v = function (k) { var el = document.getElementById(k); return el ? String(el.value || '').trim() : ''; };
+  var num = function (k) { var s = v(k); return s === '' ? null : Number(s); };
+  var err = document.getElementById('alErr');
+  var tool = v('alTool'), interval = num('alInt'), from = v('alFrom'), to = v('alTo');
+  var split = function (s) { return String(s || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean); };
+  if (!interval) { err.textContent = 'Enter the interval in months.'; return; }
+  if (_asqFamMd(from) === null || _asqFamMd(to) === null || _asqFamMd(from) > _asqFamMd(to)) { err.textContent = 'Enter the age window as months:days, e.g. 28:16 to 31:15.'; return; }
+  var doc = { tool: tool, interval: interval, label: v('alLabel') || (interval + ' Month'), ageFrom: from, ageTo: to, intro: v('alIntro'), active: v('alActive') === '1',
+    overall: split(v('alOverall')).map(function (t, i) { return { n: i + 1, text: t }; }) };
+  if (tool === 'ASQ-3') {
+    doc.areas = _ASQ3_AREAS.map(function (ar) { return { key: ar[0], name: ar[1], cutoff: num('alCut_' + ar[0]), monitor: num('alMon_' + ar[0]), items: split(v('alItems_' + ar[0])).map(function (t, i) { return { n: i + 1, text: t }; }) }; });
+    if (doc.areas.some(function (a) { return !a.items.length || a.cutoff === null; })) { err.textContent = 'Every area needs its questions and a cut-off.'; return; }
+  } else {
+    var items = split(v('alSeItems')).map(function (l, i) {
+      var m = /^(.*?)\s*\|\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*$/.exec(l);
+      return m ? { n: i + 1, text: m[1], points: [+m[2], +m[3], +m[4]] } : { n: i + 1, text: l, points: [0, 5, 10] };
+    });
+    if (!items.length || num('alSeCut') === null) { err.textContent = 'Add the questions and the total cut-off.'; return; }
+    doc.areas = [{ key: 'se', name: 'Social-emotional', items: items }];
+    doc.total = { cutoff: num('alSeCut'), monitor: num('alSeMon') };
+  }
+  var me = window.currentUserData || {};
+  doc.updatedAt = firebase.firestore.FieldValue.serverTimestamp(); doc.updatedBy = me.displayName || me.email || '';
+  var newId = id || ((tool === 'ASQ-3' ? 'asq3-' : 'asqse2-') + interval);
+  try {
+    if (!id && (_asqForms || []).some(function (f) { return f.id === newId; })) { err.textContent = 'A ' + tool + ' ' + interval + ' month questionnaire already exists. Edit that one.'; return; }
+    await db.collection('asqForms').doc(newId).set(doc, { merge: false });
+    var m = document.getElementById('asqFamModal'); if (m) m.remove();
+    _showToast('Saved ' + tool + ' ' + doc.label, '#15803D');
+    await _asqFamLoadForms(true); asqLibRender();
+  } catch (e) { err.textContent = 'Could not save: ' + (e.message || e); }
+};
+
 
 function _asqVal(id) { var el = document.getElementById(id); return el ? el.value : ''; }
 function _asqFillSelect(id, values, allLabel) {
