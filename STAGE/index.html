@@ -6760,7 +6760,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.101-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.102-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -10964,6 +10964,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
                 <label for="showArchivedToggle">Show Archived</label>
               </div>
               <button class="btn btn-ghost" style="font-size:.82rem;" onclick="exportUserRolesCSV()">Export CSV</button>
+              <button class="btn btn-ghost" data-roles="superAdmin" style="font-size:.82rem;color:#B91C1C;border:1px solid #FCA5A5;" onclick="urSignOutEveryone(this)" title="Signs every other person out of DAN on every device. You stay signed in. Anyone can sign straight back in.">Sign everyone out</button>
             </div>
           </div>
           <div class="ur-card-body">
@@ -16677,6 +16678,19 @@ var _photoPendingByIsland = {};
             if (!snap.exists || !currentUserData) return;
             var d = snap.data();
             var changed = false;
+            /* "Sign everyone out" on User Roles (2026-12-08) stamps signOutAt on
+               every other person's userRoles doc. A stamp newer than this sign-in
+               ends the session now; signing in again gives a newer sign-in time,
+               so the same stamp never bounces them twice. */
+            if (d.signOutAt && d.signOutAt.toMillis && auth.currentUser && auth.currentUser.metadata) {
+              var _signedInMs = Date.parse(auth.currentUser.metadata.lastSignInTime || '') || 0;
+              if (d.signOutAt.toMillis() > _signedInMs) {
+                currentUserData = null;
+                try { db.collection('chatPresence').doc(auth.currentUser.uid).set({ online: false }, { merge: true }); } catch (_) {}
+                auth.signOut();
+                return;
+              }
+            }
             if (d.displayName && d.displayName !== currentUserData.displayName) { currentUserData.displayName = d.displayName; changed = true; }
             if (d.role === 'revoked') { currentUserData = null; showRevoked(); return; }   // locked out live (v152.54)
             if (d.role && d.role !== currentUserData.role) {
@@ -17071,6 +17085,25 @@ var _photoPendingByIsland = {};
     var me = window.currentUserData || {};
     if (me.uid && (d.ownerUid === me.uid || d.caseAdvocateUid === me.uid)) return true;
     return !!(window.isSuperPartner && window.isSuperPartner() && window._myDayAllPipOK && window._myDayAllPipOK(d));
+  };
+  /* User Roles → Sign everyone out (2026-12-08, Daniel). Super Admins only;
+     the signOutAllStaff Cloud Function checks the role again server-side. */
+  window.urSignOutEveryone = async function(btn) {
+    if (!currentUserData || currentUserData.role !== 'superAdmin') { _showToast('Only a Super Admin can do this.', '#B91C1C'); return; }
+    if (!confirm('Sign everyone else out of DAN now?\n\nAll other staff and partners are signed out on every device. You stay signed in. They can sign straight back in.')) return;
+    var label = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Signing everyone out…'; }
+    try {
+      var idToken = await firebase.auth().currentUser.getIdToken();
+      var r = await fetch('https://us-central1-ldah-932d5.cloudfunctions.net/signOutAllStaff', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: idToken }) });
+      var j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.status);
+      _showToast('Signed out ' + j.signedOut + ' people. You are still signed in.', '#15803D');
+    } catch (e) {
+      _showToast('Could not sign everyone out: ' + (e.message || e), '#DC2626');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = label; }
+    }
   };
   window._userRolesListQuery = function(fdb, orderField) {
     var col = fdb.collection('userRoles');
