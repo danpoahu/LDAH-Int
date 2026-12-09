@@ -6727,7 +6727,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.97</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.98</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -53543,9 +53543,19 @@ window.cmsOpenVolunteerEmail = function() {
   var ov = document.getElementById('cmsVolEmailOverlay');
   var countEl = document.getElementById('cmsVolEmailCount');
   var send = document.getElementById('cmsVolEmailSend');
+  /* Staff cards are never in the volunteer list; the server sends every LDAH
+     staff card its own email + My Day task on every request (2026-11-18). So a
+     selection of only staff (2026-12-09) can still be sent. */
+  var _stf = window.cmsAcceptedVolunteers().filter(function(v) { return window._volIsStaffCard(v) && v.email; });
+  var _stfNames = [];
+  _stf.forEach(function(v) { var n = [v.firstName, v.lastName].filter(Boolean).join(' '); if (n && _stfNames.indexOf(n) === -1) _stfNames.push(n); });
+  var _stfLine = _stfNames.length ? ' All LDAH staff (' + rsEscape(_stfNames.join(', ')) + ') also get a staff email + My Day task.' : '';
   if (accepted.length) {
     var selN = Object.keys(window._cmsRosterSel || {}).filter(function(k){return window._cmsRosterSel[k];}).length;
-    countEl.innerHTML = 'This will email <b>' + accepted.length + '</b> ' + (selN ? 'selected volunteer' : 'accepted volunteer') + (accepted.length === 1 ? '' : 's') + '.';
+    countEl.innerHTML = 'This will email <b>' + accepted.length + '</b> ' + (selN ? 'selected volunteer' : 'accepted volunteer') + (accepted.length === 1 ? '' : 's') + '.' + _stfLine;
+    if (send) send.disabled = false;
+  } else if (_stfNames.length) {
+    countEl.innerHTML = 'No volunteers selected, only staff. This goes to <b>all LDAH staff</b> (' + rsEscape(_stfNames.join(', ')) + ') as a staff email + My Day task.';
     if (send) send.disabled = false;
   } else {
     countEl.innerHTML = 'No accepted volunteers have an email on file yet. Accept some applications first.';
@@ -53570,12 +53580,14 @@ window.cmsSendVolunteerEmail = async function() {
   if (!subject) { _showToast('Add a subject.', '#D97706'); return; }
   if (!body) { _showToast('Write a message.', '#D97706'); return; }
   var accepted = window.cmsEmailTargets();
-  if (!accepted.length) { _showToast('No volunteers to email.', '#D97706'); return; }
-  if (!confirm('Send this email to ' + accepted.length + ' volunteer' + (accepted.length === 1 ? '' : 's') + '?')) return;
+  var _stfN = window.cmsAcceptedVolunteers().filter(function(v) { return window._volIsStaffCard(v) && v.email; }).length;
+  if (!accepted.length && !_stfN) { _showToast('No volunteers to email.', '#D97706'); return; }
+  if (!confirm(accepted.length ? 'Send this email to ' + accepted.length + ' volunteer' + (accepted.length === 1 ? '' : 's') + ' (plus the LDAH staff notice)?' : 'No volunteers selected. Send this request to LDAH staff only (email + My Day task)?')) return;
   if (send) { send.disabled = true; send.textContent = 'Sending…'; }
   if (msg) msg.textContent = '';
   try {
     var ids = accepted.map(function(v) { return v.id; });
+    if (!ids.length) ids = ['__staff_only__'];   // keeps the server from emailing every volunteer
     var res = await firebase.functions().httpsCallable('sendVolunteerHelpRequest')({
       subject: subject, body: body, signature: signature, ids: ids,
       date: (document.getElementById('cmsVolReqDate').value || '').trim(),
