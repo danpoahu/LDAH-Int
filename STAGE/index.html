@@ -6760,7 +6760,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.114-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.115-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -52808,21 +52808,27 @@ window.cmsVolAddToRequest = async function(reqId) {
   var vols = [];
   try {
     var snap = await db.collection('volunteers').where('status', '==', 'accepted').get();
-    snap.forEach(function(d){ var v = d.data() || {}; if (v.archived === true || have[d.id]) return; var op = onReq[d.id]; vols.push({ isStaff: window._volIsStaffCard(v), id: d.id, name: [v.firstName, v.lastName].filter(Boolean).join(' ').trim() || v.email || '(no name)', email: String(v.email || '').trim(), opportunityId: v.opportunityId || '', pid: op ? op.id : '', note: op ? (op.waitlisted ? 'On the waiting list' : 'Invited, no answer yet') : '' }); });
+    snap.forEach(function(d){ var v = d.data() || {}; if (v.archived === true) return; var op = onReq[d.id]; vols.push({ isStaff: window._volIsStaffCard(v), id: d.id, name: [v.firstName, v.lastName].filter(Boolean).join(' ').trim() || v.email || '(no name)', email: String(v.email || '').trim(), opportunityId: v.opportunityId || '', pid: op ? op.id : '', note: op ? (op.waitlisted ? 'On the waiting list' : 'Invited, no answer yet') : '' }); });
   } catch (e) {
     document.getElementById('cmsVolAddList').innerHTML = '<div style="color:#DC2626;padding:10px 0;">Could not load volunteers: ' + rsEscape(e.message) + '</div>';
     return;
   }
-  vols.sort(function(a, b){ return a.name.localeCompare(b.name); });
+  /* 2026-12-09: people already confirmed are listed greyed out ("Already on
+     this request") instead of hidden, so nobody looks missing. */
+  vols.forEach(function(v){ v.done = !!have[v.id]; if (v.done) v._on = false; });
+  vols.sort(function(a, b){ return (a.done - b.done) || a.name.localeCompare(b.name); });
   var list = document.getElementById('cmsVolAddList'), saveBtn = document.getElementById('cmsVolAddSave');
   function paint(q) {
     q = String(q || '').toLowerCase();
     var shown = vols.filter(function(v){ return !q || v.name.toLowerCase().indexOf(q) !== -1 || v.email.toLowerCase().indexOf(q) !== -1; });
     list.innerHTML = shown.length ? shown.map(function(v){
+      if (v.done) return '<label style="display:flex;align-items:center;gap:10px;padding:9px 4px;border-bottom:1px solid #F1F5F9;opacity:.55;">' +
+        '<input type="checkbox" checked disabled style="width:18px;height:18px;">' +
+        '<div><div style="font-weight:600;">' + rsEscape(v.name) + '</div><div style="font-size:.8rem;color:#15803D;">Already on this request</div></div></label>';
       return '<label style="display:flex;align-items:center;gap:10px;padding:9px 4px;border-bottom:1px solid #F1F5F9;cursor:pointer;">' +
         '<input type="checkbox" class="cmsVolAddPick" data-id="' + rsEscape(v.id) + '"' + (v._on ? ' checked' : '') + ' style="width:18px;height:18px;">' +
         '<div><div style="font-weight:600;">' + rsEscape(v.name) + '</div><div style="font-size:.8rem;color:#64748B;">' + rsEscape(v.email) + (v.note ? ' &middot; <span style="color:#B45309;">' + rsEscape(v.note) + '</span>' : '') + '</div></div></label>';
-    }).join('') : '<div style="color:#64748B;padding:10px 0;">' + (vols.length ? 'No one matches.' : 'Every accepted volunteer is already confirmed on this request.') + '</div>';
+    }).join('') : '<div style="color:#64748B;padding:10px 0;">' + (vols.length ? 'No one matches.' : 'No accepted volunteers on the roster.') + '</div>';
     Array.prototype.forEach.call(list.querySelectorAll('.cmsVolAddPick'), function(cb){
       cb.addEventListener('change', function(){ var v = vols.find(function(x){ return x.id === cb.getAttribute('data-id'); }); if (v) v._on = cb.checked; count(); });
     });
@@ -52833,7 +52839,7 @@ window.cmsVolAddToRequest = async function(reqId) {
   paint('');
 
   saveBtn.addEventListener('click', async function(){
-    var pick = vols.filter(function(v){ return v._on; });
+    var pick = vols.filter(function(v){ return v._on && !v.done; });
     if (!pick.length) return;
     saveBtn.disabled = true;
     var msg = document.getElementById('cmsVolAddMsg'); msg.textContent = 'Adding…';
