@@ -6760,7 +6760,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.111-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.112-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -71216,7 +71216,8 @@ var _PB_SECTIONS = [
   [4, 'Resource Dissemination'],
   [5, 'New Interactions'],
   [6, 'New Case Advocacy'],
-  [7, 'Upcoming Events']
+  [7, 'Screenings & Case Management'],
+  [8, 'Upcoming Events']
 ];
 var _PB_OPTS_KEY = 'ldah_ptiBoardPdfSections';
 var _PB_SCOPE_KEY = 'ldah_ptiBoardScope';
@@ -74407,8 +74408,108 @@ function _pbBuildSections(modes, pdf) {
     return h;
   });
 
-  /* ── 7. Upcoming events ────────────────────────────────────────────── */
-  add(7, 'Upcoming Events', function (ctx) {
+  /* ── 7. Screenings & case management (Noe / Daniel 2026-12-09) ─────────
+     School and preschool screenings are entered as classroom screening
+     records, not events (their only event is the flyer), so section 1 never
+     shows them. Counted here straight from the screening records: CHILDREN
+     screened per site and day (a child screened twice that day counts once),
+     how many did not pass (hearing or vision refer / fail = referred), and how
+     many of those families have a case. Lions Club forms are refers only:
+     every one is a referral to LDAH case management. LDAH work only. */
+  add(7, 'Screenings & Case Management', function (ctx) {
+    if (_pbState.scope === 'pip') return '<div class="pb-empty">Screenings and their case management are LDAH work. Switch to LDAH or Both to see them.</div>';
+    var C = _pbCache.contacts.filter(function (c) { return !c.pip; });
+    var cases = {}, lionsCase = {};
+    _pbCache.interactions.forEach(function (x) {
+      var r = x.raw || {};
+      if (r.workflowStep !== 'caseAdvocacy' || r.status === 'Archived' || !x.contactId) return;
+      cases[x.contactId] = 1;
+      if (r.caseAdvocacySource === 'lions-screening') lionsCase[x.contactId] = r;
+    });
+    var reached = {};
+    _pbCache.interactions.forEach(function (x) {
+      var r = x.raw || {};
+      if (!x.contactId || r.workflowStep === 'caseAdvocacy' || r.workflowStep === 'lionsParentContact' || r.interactionType === 'Find Parent Contact') return;
+      if (/Phone|Email/.test(String(r.channel || ''))) reached[x.contactId] = 1;
+    });
+    var evTitle = {};
+    _pbCache.sessions.forEach(function (s) { if (s.eventId && !evTitle[s.eventId]) evTitle[s.eventId] = s.title; });
+    var sites = {}, lions = {};
+    C.forEach(function (c) {
+      var x = c.raw || {};
+      (Array.isArray(x.screenings) ? x.screenings : []).forEach(function (s) {
+        if (!s || s.notScreening) return;
+        var day = String(s.screeningDate || (s.results && s.results.screenedAt) || s.eventDate || '').slice(0, 10);
+        if (!_pbInRange(day)) return;
+        var nm = String(s.childName || (s.child ? [s.child.firstName, s.child.lastName].filter(Boolean).join(' ') : '')).toLowerCase().replace(/[^a-z]/g, '');
+        var ty = String(s.screeningType || '').toLowerCase(), screened = false, bad = false;
+        if (ty === 'hearing' || ty === 'vision') { screened = true; bad = String(s.outcome || '').toLowerCase() === 'refer'; }
+        else if (s.results) {
+          var r = s.results, ab = s.absent || {}, hh = r.hearing || {}, oae = hh.oae || {}, t2 = hh.tympanometry || {}, dist = (r.vision || {}).distance || {};
+          if (!ab.hearing && (oae.right || oae.left || t2.right || t2.left)) { screened = true; if (oae.right === 'Fail' || oae.left === 'Fail') bad = true; }
+          if (!ab.vision && (dist.right || dist.left)) { screened = true; if (dist.right === 'Fail' || dist.left === 'Fail') bad = true; }
+        }
+        if (!screened) return;
+        if (String(s.source || '') === 'lions-screening') {
+          if (!bad) return;
+          var sch = String(s.school || 'School not named').trim();
+          /* one row per school however the form spelled it (Kipapa / Kīpapa, PCS / Public Charter School) */
+          var sk = sch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/PUBLIC CHARTER SCHOOL/g, 'PCS').replace(/[^A-Z ]/g, '').replace(/\b(SCHOOL|ELEMENTARY|EL)\b/g, '').replace(/\s+/g, ' ').trim() || sch.toUpperCase();
+          var L = lions[sk] || (lions[sk] = { school: sch, names: {}, kids: {}, fam: {}, first: day });
+          L.names[sch] = (L.names[sch] || 0) + 1;
+          L.kids[c.id + '|' + nm] = 1; L.fam[c.id] = 1; if (day < L.first) L.first = day;
+          return;
+        }
+        var site = String(s.eventTitle || s.location || s.school || (s.eventId && evTitle[s.eventId]) || 'Outreach screening').trim();
+        var evDay = String(s.eventDate || day).slice(0, 10);
+        var key = evDay + '|' + site.toLowerCase();
+        var S = sites[key] || (sites[key] = { date: evDay, site: site, kids: {}, bad: {}, fam: {} });
+        S.kids[c.id + '|' + nm] = 1;
+        if (bad) { S.bad[c.id + '|' + nm] = 1; S.fam[c.id] = 1; }
+      });
+    });
+    var n = function (o) { return Object.keys(o).length; };
+    var siteRows = Object.keys(sites).map(function (k) { return sites[k]; }).sort(function (a, b) { return a.date.localeCompare(b.date) || a.site.localeCompare(b.site); });
+    var _tc = function (t) { return /[a-z]/.test(t) ? t : t.toLowerCase().replace(/(^|[\s-])([a-z])/g, function (m, p, c) { return p + c.toUpperCase(); }).replace(/\bPcs\b/g, 'PCS'); };
+    Object.keys(lions).forEach(function (k) { var L = lions[k]; L.school = _tc(Object.keys(L.names).sort(function (a, b) { return (/[a-z]/.test(b) - /[a-z]/.test(a)) || (L.names[b] - L.names[a]); })[0]); });
+    var lionRows = Object.keys(lions).map(function (k) { return lions[k]; }).sort(function (a, b) { return a.school.localeCompare(b.school); });
+    var tS = 0, tB = 0, tC = 0, tL = 0, tLF = 0, tLR = 0, tLX = 0;
+    siteRows.forEach(function (r) { r.caseN = Object.keys(r.fam).filter(function (id) { return cases[id]; }).length; tS += n(r.kids); tB += n(r.bad); tC += r.caseN; });
+    lionRows.forEach(function (r) {
+      var f = Object.keys(r.fam);
+      r.reached = f.filter(function (id) { return reached[id] || (lionsCase[id] && lionsCase[id].lionsAssignedEmailAt); }).length;
+      r.closed = f.filter(function (id) { return lionsCase[id] && lionsCase[id].status === 'Closed'; }).length;
+      tL += n(r.kids); tLF += f.length; tLR += r.reached; tLX += r.closed;
+    });
+    var h = '<div class="pb-stats">' +
+      _pbStat(_pbFmt(tS), 'Children screened by LDAH') +
+      _pbStat(_pbFmt(tB), 'Did not pass: referred') +
+      _pbStat(_pbFmt(tL), 'Lions Club referrals received') +
+      _pbStat(_pbFmt(tC + tLF), 'Families in case management') + '</div>';
+    h += '<div class="pb-sub">LDAH screenings <span class="pb-count">' + siteRows.length + ' screening day' + (siteRows.length === 1 ? '' : 's') + '</span></div>';
+    if (!siteRows.length) h += '<div class="pb-empty">No LDAH screenings in this period.</div>';
+    else {
+      h += '<div class="pb-scroll"><table class="pb-tbl"><thead><tr><th>Date</th><th>School / site</th><th class="num">Children screened</th><th class="num">Did not pass (referred)</th><th class="num">Referred families with a case</th></tr></thead><tbody>';
+      siteRows.forEach(function (r) {
+        h += '<tr><td class="nw">' + _pbEsc(_pbDayLabel(r.date)) + '</td><td>' + _pbEsc(r.site) + '</td><td class="num">' + _pbFmt(n(r.kids)) + '</td><td class="num">' + _pbFmt(n(r.bad)) + '</td><td class="num">' + _pbFmt(r.caseN) + '</td></tr>';
+      });
+      h += '<tr><td></td><td><b>Total</b></td><td class="num"><b>' + _pbFmt(tS) + '</b></td><td class="num"><b>' + _pbFmt(tB) + '</b></td><td class="num"><b>' + _pbFmt(tC) + '</b></td></tr></tbody></table></div>';
+    }
+    h += '<div class="pb-sub">Lions Club referrals (refer forms only) <span class="pb-count">' + lionRows.length + ' school' + (lionRows.length === 1 ? '' : 's') + '</span></div>';
+    if (!lionRows.length) h += '<div class="pb-empty">No Lions Club referrals screened in this period.</div>';
+    else {
+      h += '<div class="pb-scroll"><table class="pb-tbl"><thead><tr><th>School</th><th class="num">Children referred</th><th class="num">Families</th><th class="num">Families emailed or called</th><th class="num">Cases closed</th></tr></thead><tbody>';
+      lionRows.forEach(function (r) {
+        h += '<tr><td>' + _pbEsc(r.school) + '</td><td class="num">' + _pbFmt(n(r.kids)) + '</td><td class="num">' + _pbFmt(n(r.fam)) + '</td><td class="num">' + _pbFmt(r.reached) + '</td><td class="num">' + _pbFmt(r.closed) + '</td></tr>';
+      });
+      h += '<tr><td><b>Total</b></td><td class="num"><b>' + _pbFmt(tL) + '</b></td><td class="num"><b>' + _pbFmt(tLF) + '</b></td><td class="num"><b>' + _pbFmt(tLR) + '</b></td><td class="num"><b>' + _pbFmt(tLX) + '</b></td></tr></tbody></table></div>';
+    }
+    h += '<div class="pb-note">Counted from the screening records by the day of the screening. Children, not screenings: a child screened for hearing and vision counts once. Referred = a hearing or vision screening that did not pass. Lions Club sends LDAH only the children who did not pass.</div>';
+    return h;
+  });
+
+  /* ── 8. Upcoming events ────────────────────────────────────────────── */
+  add(8, 'Upcoming Events', function (ctx) {
     /* Flyers and archived shells are not scheduled LDAH work. A flyer is
        something posted about someone ELSE'S event; an archived one already had
        its removeDate pass. Either printed under "Upcoming" reads to the board as
