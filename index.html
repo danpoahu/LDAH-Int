@@ -6727,7 +6727,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.106</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.107</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -78339,8 +78339,83 @@ window._ctAsqFill = async function (contactId) {
         h += '<button type="button" style="background:#9D174D;color:#fff;font-size:.74rem;font-weight:600;border:none;border-radius:6px;padding:5px 11px;cursor:pointer;margin:0 6px 4px 0;" title="Results returned from ASQ Online" onclick="event.stopPropagation();asqViewResult(' + _jsArg(d.id) + ',' + n + ')">ASQ results' + (x.childName ? ': ' + rsEscape(x.childName) : '') + ((x.results || []).length > 1 ? ' ' + (n + 1) : '') + '</button>';
       });
     });
+    /* Family questionnaires returned (Daniel 2026-12-10): one button per return,
+       newest first; test links are marked TEST. Opens the full report in a window. */
+    try {
+      var fq = await db.collection('asqSends').where('contactId', '==', contactId).get();
+      var fr = [];
+      fq.forEach(function (d) { var x = d.data() || {}; if (x.submittedAt) fr.push({ id: d.id, x: x }); });
+      fr.sort(function (a, b) { return String(b.x.submittedDay || '').localeCompare(String(a.x.submittedDay || '')); });
+      fr.forEach(function (r) {
+        var lbl = (r.x.formLabels || []).join(' + ') || 'ASQ';
+        h += '<button type="button" style="background:' + (r.x.flag ? '#B91C1C' : '#0F766E') + ';color:#fff;font-size:.74rem;font-weight:600;border:none;border-radius:6px;padding:5px 11px;cursor:pointer;margin:0 6px 4px 0;" title="Questionnaire the family answered online" onclick="event.stopPropagation();asqFamReport(' + _jsArg(r.id) + ')">' +
+          (r.x.test ? 'TEST ' : '') + rsEscape(lbl) + ' &middot; ' + rsEscape(r.x.childFirst || '') + ' &middot; ' + rsEscape(r.x.submittedDay || '') + (r.x.flag ? ' &middot; follow-up' : '') + '</button>';
+      });
+    } catch (e2) { /* asqSends not readable for this role */ }
     host.innerHTML = h;
   } catch (e) { /* not everyone can read asqRecords (partners); nothing to show */ }
+};
+/* The family's returned questionnaire as a report: scores against the cut-offs,
+   every answer with the parent's written answers and the kit pictures, and
+   Print / Save PDF (Daniel 2026-12-10). */
+window._asqFamReportHtml = function (x, forms) {
+  var E = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var ANS = { yes: ['Yes', '#15803D'], sometimes: ['Sometimes', '#B45309'], notyet: ['Not yet', '#7C3AED'], often: ['Often', '#15803D'], rarely: ['Rarely', '#7C3AED'], no: ['No', '#334155'] };
+  var ZN = { above: ['Above cut-off', '#166534', '#DCFCE7'], monitor: ['Monitor', '#92400E', '#FEF3C7'], below: ['Below cut-off', '#991B1B', '#FEE2E2'], incomplete: ['Incomplete', '#475569', '#F1F5F9'] };
+  var age = x.ageAtSend ? x.ageAtSend.months + ' months ' + x.ageAtSend.days + ' days' : '';
+  var h = '<div style="font-family:Arial,Helvetica,sans-serif;color:#1e293b;">';
+  if (x.test) h += '<div style="background:#FEF3C7;color:#92400E;font-weight:700;padding:6px 10px;border-radius:6px;margin-bottom:8px;">TEST: answered from a test link, not by the family</div>';
+  h += '<div style="display:flex;gap:12px;align-items:center;"><img src="https://www.ldahawaii.org/logo_blue.png" alt="" style="height:48px;"><div><div style="font-size:1.15rem;font-weight:800;">' + E(x.childName || x.childFirst || 'Child') + ': ' + E((x.formLabels || []).join(' + ')) + '</div>' +
+    '<div style="font-size:.85rem;color:#475569;">Parent: ' + E(x.parentName || '') + (x.school ? ' &middot; ' + E(x.school) : '') + (age ? ' &middot; age at send ' + E(age) : '') + ' &middot; sent ' + E(x.sentDay || '') + ' &middot; returned ' + E(x.submittedDay || '') + '</div></div></div>';
+  (forms || []).forEach(function (f) {
+    var sc = (x.scores || []).filter(function (s) { return s.formId === f.id; })[0] || (x.scores || [])[0] || {};
+    var a = (x.answers || {})[f.id] || {};
+    h += '<table style="width:100%;border-collapse:collapse;margin:12px 0;font-size:.86rem;"><tr style="background:#F1F5F9;"><th style="text-align:left;padding:6px;">Area</th><th style="padding:6px;">Score</th><th style="padding:6px;">Cut-off</th><th style="padding:6px;">Monitor up to</th><th style="padding:6px;">Result</th></tr>' +
+      (sc.areas || []).map(function (s, i) { var fa = (f.areas || [])[i] || {}; var z = ZN[s.zone] || [s.zone, '#334155', '#F1F5F9'];
+        return '<tr><td style="padding:6px;border-bottom:1px solid #E2E8F0;">' + E(s.name) + '</td><td style="text-align:center;font-weight:700;border-bottom:1px solid #E2E8F0;">' + (s.score == null ? '—' : s.score) + '</td><td style="text-align:center;border-bottom:1px solid #E2E8F0;">' + E(fa.cutoff) + '</td><td style="text-align:center;border-bottom:1px solid #E2E8F0;">' + E(fa.monitor) + '</td><td style="text-align:center;border-bottom:1px solid #E2E8F0;"><span style="font-weight:700;font-size:.78rem;color:' + z[1] + ';background:' + z[2] + ';border-radius:999px;padding:2px 9px;">' + E(z[0]) + '</span></td></tr>'; }).join('') +
+      (f.tool === 'ASQ:SE-2' && sc.total != null ? '<tr><td style="padding:6px;">Total</td><td style="text-align:center;font-weight:700;">' + sc.total + '</td><td colspan="3"></td></tr>' : '') + '</table>';
+    (f.areas || []).forEach(function (ar) {
+      h += '<div style="break-inside:avoid;margin-top:10px;"><div style="font-weight:800;color:#0F766E;border-bottom:2px solid #CCFBF1;padding-bottom:2px;">' + E(ar.name) + '</div>';
+      (ar.items || []).forEach(function (it) {
+        var k = ar.key + '.' + it.n, v = a[k], an = ANS[String(v || '').toLowerCase()] || [v ? String(v) : '—', '#64748B'], note = a[k + '.note'];
+        h += '<div style="display:flex;gap:10px;padding:6px 0;border-bottom:1px solid #F1F5F9;break-inside:avoid;"><div style="width:22px;color:#64748B;">' + it.n + '.</div><div style="flex:1;font-size:.84rem;line-height:1.4;">' + E(it.text) +
+          (it.img ? '<div><img src="https://www.ldahawaii.org' + E(it.img) + '" alt="" style="max-height:120px;max-width:320px;margin-top:4px;"></div>' : '') +
+          (note ? '<div style="margin-top:4px;color:#0369A1;"><b>Written answer:</b> ' + E(note) + '</div>' : '') +
+          (a[k + '.concern'] ? '<div style="margin-top:4px;color:#B91C1C;font-weight:700;">Parent marked this a concern</div>' : '') +
+          '</div><div style="width:86px;text-align:right;font-weight:800;color:' + an[1] + ';">' + E(an[0]) + '</div></div>';
+      });
+      h += '</div>';
+    });
+    if ((f.overall || []).length) {
+      h += '<div style="break-inside:avoid;margin-top:10px;"><div style="font-weight:800;color:#0F766E;border-bottom:2px solid #CCFBF1;padding-bottom:2px;">Overall</div>';
+      f.overall.forEach(function (o) {
+        var v = a['overall.' + o.n], n = a['overall.' + o.n + '.note'];
+        h += '<div style="display:flex;gap:10px;padding:6px 0;border-bottom:1px solid #F1F5F9;"><div style="width:22px;color:#64748B;">' + o.n + '.</div><div style="flex:1;font-size:.84rem;">' + E(o.text) + (n ? '<div style="margin-top:4px;color:#0369A1;"><b>Comment:</b> ' + E(n) + '</div>' : '') + '</div><div style="width:86px;text-align:right;font-weight:800;">' + E(v === 'yes' ? 'Yes' : v === 'no' ? 'No' : (v || '—')) + '</div></div>';
+      });
+      h += '</div>';
+    }
+  });
+  return h + '</div>';
+};
+window.asqFamReport = async function (token) {
+  var o = document.getElementById('asqFamReportModal'); if (o) o.remove();
+  o = document.createElement('div'); o.id = 'asqFamReportModal';
+  o.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:10006;display:flex;align-items:center;justify-content:center;padding:16px;';
+  o.onclick = function (e) { if (e.target === o) o.remove(); };
+  o.innerHTML = '<div style="background:#fff;border-radius:12px;max-width:860px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.3);"><div style="display:flex;gap:8px;justify-content:flex-end;padding:10px 14px;border-bottom:1px solid #E2E8F0;"><button class="btn" id="asqFamRptPrint" style="font-size:.82rem;background:#0F766E;color:#fff;border:none;border-radius:8px;padding:6px 14px;">Print / Save PDF</button><button class="btn btn-ghost" style="font-size:.82rem;" onclick="document.getElementById(\'asqFamReportModal\').remove()">Close</button></div><div id="asqFamRptBody" style="overflow:auto;padding:16px 20px;">Loading&hellip;</div></div>';
+  document.body.appendChild(o);
+  try {
+    var d = await db.collection('asqSends').doc(token).get(); var x = d.data() || {};
+    var forms = [];
+    for (var i = 0; i < (x.formIds || []).length; i++) { var f = await db.collection('asqForms').doc(x.formIds[i]).get(); if (f.exists) forms.push(Object.assign({ id: f.id }, f.data())); }
+    var html = window._asqFamReportHtml(x, forms);
+    document.getElementById('asqFamRptBody').innerHTML = html;
+    document.getElementById('asqFamRptPrint').onclick = function () {
+      var w = window.open('', '_blank'); if (!w) { _showToast('Allow pop-ups to print.', '#D97706'); return; }
+      w.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + rsEscape((x.childFirst || 'ASQ') + ' ASQ results') + '</title><style>body{margin:24px;}@page{margin:14mm;}</style></head><body>' + html + '<script>window.onload=function(){setTimeout(function(){window.print();},400);};<\/script></body></html>');
+      w.document.close();
+    };
+  } catch (e) { document.getElementById('asqFamRptBody').innerHTML = '<div style="color:#B91C1C;">Could not load: ' + rsEscape(e.message || e) + '</div>'; }
 };
 /* My Day: the family's answer on an asqOfferFamily task, and Mark sent on an
    asqSendToFamily task. Each writes the child's asqRecords doc (the Cloud
