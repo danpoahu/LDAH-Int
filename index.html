@@ -6727,7 +6727,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.107</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.108</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -15443,6 +15443,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
               if (dd.getDay() !== dow) continue;
               var iso = dd.getFullYear() + '-' + String(dd.getMonth()+1).padStart(2,'0') + '-' + String(dd.getDate()).padStart(2,'0');
               if (cancelledSet[iso]) continue;
+              if (sch.endDate && iso > sch.endDate) continue;   // schedule 'Ends on'
               upSessions.push({ iso: iso, dateLabel: DAY_NAMES[dow] + ', ' + dd.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}), timeLabel: (sch.startTime && sch.endTime) ? sch.startTime + ' - ' + sch.endTime : (sch.startTime||''), location: sch.location||'', venue: sch.venue||'' });
             }
           });
@@ -18076,6 +18077,7 @@ var _photoPendingByIsland = {};
             // recurring session must not appear on the Community Calendar.
             var occIso = occ.date.getFullYear() + '-' + ('0' + (occ.date.getMonth() + 1)).slice(-2) + '-' + ('0' + occ.date.getDate()).slice(-2);
             if (_cmsIsSessionCancelled(occIso, occ.schedule.location || '', occ.schedule.venue || '', d.cancelledDates)) return;
+            if (occ.schedule.endDate && occIso > occ.schedule.endDate) return;   // schedule 'Ends on'
             merged.push({
               id: doc.id, title: d.title, date: occ.date,
               sessionLabel: _lblMapR[occIso] || '',
@@ -37660,7 +37662,8 @@ function cmsRenderEventCard(ev, collection, isRecurring, isExpired, isPast) {
           : _CMS_ORDINAL[s.weekOfMonth] + ' ' + _CMS_DAY_NAMES[s.dayOfWeek];
         var span = _shortT(s.startTime) + '-' + _shortT(s.endTime) + (/PM/i.test(cmsFmt12(s.endTime) || '') ? 'pm' : 'am');
         var where = _shortLoc(s.venue && /Kona|Hilo/i.test(s.venue) ? (/Kona/i.test(s.venue) ? 'Kona' : 'Hilo') : s.location);
-        return when + ' ' + span + ' ' + where;
+        var until = s.endDate ? ' \u00b7 ends ' + s.endDate : '';
+        return when + ' ' + span + ' ' + where + until;
       }).join('<br>');
       html += '<div class="cms-card-subtitle" style="font-size:.8rem;line-height:1.5;margin-top:4px;">' + schedSummary + '</div>';
     }
@@ -42016,6 +42019,13 @@ function cmsRenderRecurringScheduleRows() {
           '</div>' +
         '</div>' +
       '</div>' +
+      '<div style="display:grid;grid-template-columns:1fr 3fr;gap:0.75rem;align-items:end;margin-top:0.75rem;">' +
+        '<div>' +
+          '<label style="font-size:0.8rem;font-weight:600;color:var(--primary-blue);display:block;margin-bottom:3px;">Ends on</label>' +
+          '<input type="date" value="' + rsEscape(s.endDate || '') + '" onchange="_cmsRecurringSchedules[' + idx + '].endDate=this.value" style="width:100%;padding:8px;border:1px solid #e2e8f0;border-radius:6px;font-size:0.85rem;">' +
+        '</div>' +
+        '<div style="font-size:0.78rem;color:#64748b;padding-bottom:9px;">Last day this schedule runs. Leave blank to keep it going.</div>' +
+      '</div>' +
     '</div>';
   }).join('');
 }
@@ -42091,6 +42101,8 @@ function cmsGenerateSessionDates(schedules, cancelledDates, days) {
         var weekNum = Math.ceil(d.getDate() / 7);
         if (weekNum === sch.weekOfMonth) dominated = true;
       }
+      // Schedule 'Ends on' (inclusive): no sessions after sch.endDate.
+      if (dominated && sch.endDate && d.toISOString().split('T')[0] > sch.endDate) dominated = false;
       if (dominated) {
         var iso = d.toISOString().split('T')[0];
         var location = sch.location || '';
@@ -48670,6 +48682,8 @@ function _cmsGenerateSessionDatesPast(schedules, cancelledDates, days, includeTo
         var weekNum = Math.ceil(d.getDate() / 7);
         if (weekNum === sch.weekOfMonth) dominated = true;
       }
+      // Schedule 'Ends on' (inclusive): no sessions after sch.endDate.
+      if (dominated && sch.endDate && d.toISOString().split('T')[0] > sch.endDate) dominated = false;
       if (dominated) {
         var iso = d.toISOString().split('T')[0];
         var location = sch.location || '';
@@ -59481,6 +59495,7 @@ function _buildSessionsForRecurringEvent(event, opts) {
         var weekNum = Math.ceil(d.getDate() / 7);
         if (weekNum === sch.weekOfMonth) match = true;
       }
+      if (match && sch.endDate && _sessionsDateKeyFromDate(d) > sch.endDate) match = false;   // schedule 'Ends on'
       if (match) {
         var dateKey = _sessionsDateKeyFromDate(d);
         var isCancelled = cancelled.some(function(cd) {
@@ -62700,6 +62715,7 @@ window.cmsBuildStaffActivityReport = async function() {
               else if (sch.frequency === 'monthly-nth' && sch.dayOfWeek === dow && Math.ceil(d.getDate() / 7) === sch.weekOfMonth) fires = true;
               if (fires) {
                 var iso = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+                if (sch.endDate && iso > sch.endDate) { d.setDate(d.getDate() + 1); continue; }   // schedule 'Ends on'
                 var sessKey = cmsBuildSessionKey({
                   date: iso, location: sch.location || '', venue: sch.venue || '',
                   startTime: sch.startTime || '', endTime: sch.endTime || ''
