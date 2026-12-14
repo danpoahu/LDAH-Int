@@ -6727,7 +6727,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.108</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.109</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -67470,6 +67470,26 @@ window.prExportCsv = function() {
       if (note) { note.style.color = '#DC2626'; note.textContent = 'Could not save: ' + (err.message || err); }
     }
   };
+  /* Include vision screenings switch (v155.109, Daniel 2026-12-14): some
+     months only hearing is reported. On = today's counts (the default). Off =
+     vision-only screenings and vision fails are left out of the month-by-month
+     screening table and of the children counted as reached. Remembered per browser. */
+  var _komVision = (function () { try { return localStorage.getItem('komVision') !== '0'; } catch (e) { return true; } })();
+  /* true when a screening is vision only (nothing hearing on it) */
+  function _komVisionOnly(sc) {
+    var ty = String((sc && sc.screeningType) || '').toLowerCase();
+    if (ty === 'vision') return true;
+    if (ty === 'hearing' || !sc || !sc.results) return false;
+    var r = sc.results, ab = sc.absent || {}, hh = r.hearing || {}, oae = hh.oae || {}, t2 = hh.tympanometry || {}, dist = (r.vision || {}).distance || {};
+    var hasH = !ab.hearing && !!(oae.right || oae.left || t2.right || t2.left);
+    var hasV = !ab.vision && !!(dist.right || dist.left);
+    return hasV && !hasH;
+  }
+  window.cmsKomToggleVision = function (on) {
+    _komVision = !!on;
+    try { localStorage.setItem('komVision', on ? '1' : '0'); } catch (e) {}
+    window.cmsBuildKomReport();
+  };
   window.cmsKomToggleLions = function (on) {
     _komLions = !!on;
     try { localStorage.setItem('komLions', on ? '1' : '0'); } catch (e) {}
@@ -67798,11 +67818,12 @@ window.prExportCsv = function() {
           var mk = String(_komScreeningDate(s) || '').slice(0, 7);
           if (!_mon[mk]) return;
           var ty = String(s.screeningType || '').toLowerCase(), screened = false, bad = false, hbad = false;
+          if (ty === 'vision' && !_komVision) return;
           if (ty === 'hearing' || ty === 'vision') { screened = true; bad = String(s.outcome || '').toLowerCase() === 'refer'; hbad = bad && ty === 'hearing'; }
           else if (s.results) {
             var r = s.results, ab = s.absent || {}, hh = r.hearing || {}, oae = hh.oae || {}, t2 = hh.tympanometry || {}, dist = (r.vision || {}).distance || {};
             if (!ab.hearing && (oae.right || oae.left || t2.right || t2.left)) { screened = true; if (oae.right === 'Fail' || oae.left === 'Fail') { bad = true; hbad = true; } }
-            if (!ab.vision && (dist.right || dist.left)) { screened = true; if (dist.right === 'Fail' || dist.left === 'Fail') bad = true; }
+            if (_komVision && !ab.vision && (dist.right || dist.left)) { screened = true; if (dist.right === 'Fail' || dist.left === 'Fail') bad = true; }
           }
           if (!screened) return;
           var nm = s.childName || (s.child ? [s.child.firstName, s.child.lastName].filter(Boolean).join(' ') : '');
@@ -67851,13 +67872,13 @@ window.prExportCsv = function() {
           var sdt = _komScreeningDate(sc), spm = sdt ? perMonth[sdt.slice(0, 7)] : null;
           if (spm && (!isL || _komLions)) {
             var ty = String(sc.screeningType || '').toLowerCase();
-            if (ty === 'hearing' || ty === 'vision') { if (String(sc.outcome || '').toLowerCase() === 'refer') spm.refs++; }
+            if (ty === 'hearing' || (ty === 'vision' && _komVision)) { if (String(sc.outcome || '').toLowerCase() === 'refer') spm.refs++; }
             else if (sc.results) {
               var r = sc.results, ab = sc.absent || {}, oae = ((r.hearing || {}).oae) || {}, dist = ((r.vision || {}).distance) || {};
               if (!ab.hearing && (oae.right === 'Fail' || oae.left === 'Fail')) spm.refs++;
-              if (!ab.vision && (dist.right || dist.left) && (dist.right === 'Fail' || dist.left === 'Fail')) spm.refs++;
+              if (_komVision && !ab.vision && (dist.right || dist.left) && (dist.right === 'Fail' || dist.left === 'Fail')) spm.refs++;
             }
-            if (isL) spm.lions[id + '|' + _kn(sc.childName || nm)] = 1;
+            if (isL && (_komVision || !_komVisionOnly(sc))) spm.lions[id + '|' + _kn(sc.childName || nm)] = 1;
           }
           /* children screened at a Ke Ola Mamo screening event */
           if (sc.notScreening || isL) return;
@@ -67871,7 +67892,7 @@ window.prExportCsv = function() {
           if (!ev) return;
           var dt = String(sc.screeningDate || (sc.results && sc.results.screenedAt) || '').slice(0, 10) || ev.d;
           var kpm = perMonth[dt.slice(0, 7)];
-          if (kpm) kpm.kids[id + '|' + _kn(nm)] = 1;
+          if (kpm && (_komVision || !_komVisionOnly(sc))) kpm.kids[id + '|' + _kn(nm)] = 1;
         });
       });
       /* Referral and follow-up services (Daniel 2026-12-08). Referral services =
@@ -67960,7 +67981,7 @@ window.prExportCsv = function() {
       var lionsNH = _lkList.filter(function (x) { return x.nh; }).length;
       var lionsNHRef = _lkList.filter(function (x) { return x.nh && x.refer; }).length;
       _komCache = {
-        monthSummary: monthSummary, perMonth: perMonth, allManual: _allManual, asqDone: asqDone, lionsOn: _komLions, lionsKids: _lkList.length, lionsNH: lionsNH, lionsNHRef: lionsNHRef,
+        monthSummary: monthSummary, perMonth: perMonth, allManual: _allManual, asqDone: asqDone, lionsOn: _komLions, visionOn: _komVision, lionsKids: _lkList.length, lionsNH: lionsNH, lionsNHRef: lionsNHRef,
         month: month, monthEvents: monthEvents, byMonth: byMonth,
         served: served, nhServed: nhServed, hearing: hearing, vision: vision,
         hearingRefer: hearingRefer, trainingSessions: trainingSessions,
@@ -68125,7 +68146,7 @@ window.prExportCsv = function() {
       };
       html += '<div style="' + card + '">'
         + '<div style="font-weight:700;font-size:.95rem;margin-bottom:4px;">Screening summary, month by month</div>'
-        + '<div style="font-size:.8rem;color:var(--text-soft);margin-bottom:12px;">Children, not screenings: a child screened twice in a month counts once. Abnormal = a hearing or vision screening that did not pass. Connected to services = an abnormal child whose family has a case. Referred for medical evaluation = every abnormal child. The two white boxes are typed in: nothing records Otitis Media education or a provider diagnosis. ' + (d.lionsOn ? 'Lions Club screenings are included.' : 'Lions screenings are not included.') + '</div>'
+        + '<div style="font-size:.8rem;color:var(--text-soft);margin-bottom:12px;">Children, not screenings: a child screened twice in a month counts once. Abnormal = a hearing' + (d.visionOn === false ? '' : ' or vision') + ' screening that did not pass' + (d.visionOn === false ? ' (vision screenings switched off on the Monthly report tab)' : '') + '. Connected to services = an abnormal child whose family has a case. Referred for medical evaluation = every abnormal child. The two white boxes are typed in: nothing records Otitis Media education or a provider diagnosis. ' + (d.lionsOn ? 'Lions Club screenings are included.' : 'Lions screenings are not included.') + '</div>'
         + '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;min-width:880px;"><thead><tr>'
         + '<th style="' + th + '">MONTH 2026-2027</th>'
         + ['TOTAL CHILDREN SCREENED', 'Native Hawaiian', 'Non-Native Hawaiian', 'Abnormal Screening', 'Abnormal Native Hawaiian', 'Normal NH Screening', 'Connected to Services', 'Received Education on Otitis Media', 'Referred for Medical Evaluation', 'If known, Was he/she diagnosed with Otitis Media by Provider?'].map(function (h) { return '<th style="' + thS + '">' + h + '</th>'; }).join('')
@@ -68182,6 +68203,8 @@ window.prExportCsv = function() {
     var wrap = 'font-family:"Times New Roman",Times,serif;color:#111;background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-soft);padding:24px 26px;';
     var h = '<div class="cd-back-print-hide" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 12px;">'
       + '<label style="display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid #FCD34D;background:#FFFBEB;border-radius:8px;font-size:.84rem;font-weight:600;cursor:pointer;"><input type="checkbox" ' + (d.lionsOn ? 'checked' : '') + ' onchange="cmsKomToggleLions(this.checked)" style="width:16px;height:16px;cursor:pointer;"> Include Lions Club screenings</label>'
+      + '<label style="display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid #93C5FD;background:#EFF6FF;border-radius:8px;font-size:.84rem;font-weight:600;cursor:pointer;"><input type="checkbox" ' + (d.visionOn !== false ? 'checked' : '') + ' onchange="cmsKomToggleVision(this.checked)" style="width:16px;height:16px;cursor:pointer;"> Include vision screenings</label>'
+      + (d.visionOn === false ? '<span style="font-size:.8rem;font-weight:600;color:#1D4ED8;">Hearing only: vision screenings are left out.</span>' : '')
       + '<span style="font-size:.8rem;color:var(--text-soft);">Every finished month of the term. Use Print / Save as PDF above to send it. The white boxes are typed in and saved.</span></div>';
     h += '<div id="komTemplate" style="' + wrap + '">'
       + '<div style="display:flex;align-items:flex-start;gap:16px;">'
@@ -68233,7 +68256,7 @@ window.prExportCsv = function() {
       + '</div>';
     h += '<div class="cd-back-print-hide" style="margin-top:10px;display:flex;align-items:center;gap:10px;">'
       + '<button class="btn btn-primary" style="font-size:.85rem;padding:7px 16px;" onclick="cmsKomSaveTemplate(\'' + lastK + '\')">Save fiscal entries and summary</button>'
-      + '<span id="komTplNote" style="font-size:.8rem;color:var(--text-soft);">Counts follow the dashboard: children referred = children with a hearing or vision screening that did not pass; referral services = referrals whose family was sent the results email or called; follow-up services = referrals whose parent called or wrote back, or was helped to connect to services, from the case notes.</span></div>';
+      + '<span id="komTplNote" style="font-size:.8rem;color:var(--text-soft);">Counts follow the dashboard: children referred = children with a hearing' + (d.visionOn === false ? '' : ' or vision') + ' screening that did not pass' + (d.visionOn === false ? ' (vision screenings switched off)' : '') + '; referral services = referrals whose family was sent the results email or called; follow-up services = referrals whose parent called or wrote back, or was helped to connect to services, from the case notes.</span></div>';
     return h;
   }
   window.cmsKomSaveTemplate = async function (lastK) {
