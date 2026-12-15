@@ -6777,7 +6777,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.132-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.133-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -79457,9 +79457,26 @@ window._asqFamReportHtml = function (x, forms, summaryOnly) {
 /* Log the results conversation (v156.129-STAGE): opens a new interaction for the family
    with the ASQ scores in the notes and 524B 4.a (individual assistance) ticked. */
 window.asqLogInteraction = async function (contactId, token) {
-  var c = contactId && typeof _allContacts !== 'undefined' ? (_allContacts || []).find(function (x) { return x.id === contactId; }) : null;
+  var _all = typeof _allContacts !== 'undefined' ? (_allContacts || []) : [];
+  var c = contactId ? _all.find(function (x) { return x.id === contactId; }) : null;
   var x = {};
   try { var sd = await db.collection('asqSends').doc(token).get(); x = sd.data() || {}; } catch (e) { /* not readable: open without scores */ }
+  /* Find the family when the task has no card (v156.133-STAGE): the card by id even if
+     Contacts isn't cached yet, else by the email/phone the family gave, else by the parent's name. */
+  if (!c && (contactId || x.contactId)) {
+    try { var cs = await db.collection('contacts').doc(contactId || x.contactId).get(); if (cs.exists) c = Object.assign({ id: cs.id }, cs.data()); } catch (e) {}
+  }
+  if (!c) {
+    var fl = (x.cover && x.cover.filler) || {};
+    var em = [x.email, fl.email].filter(Boolean).map(function (v) { return String(v).trim().toLowerCase(); });
+    var dg = function (v) { return String(v || '').replace(/\D/g, '').slice(-7); };
+    var ph = [fl.homePhone, fl.otherPhone].map(dg).filter(function (v) { return v.length === 7; });
+    var nm = String(x.parentName || [fl.first, fl.last].filter(Boolean).join(' ')).trim().toLowerCase();
+    c = _all.find(function (k) { return k.email && em.indexOf(String(k.email).trim().toLowerCase()) >= 0; }) ||
+        (ph.length ? _all.find(function (k) { return k.phone && ph.indexOf(dg(k.phone)) >= 0; }) : null) ||
+        (nm ? _all.find(function (k) { return String(k.displayName || '').trim().toLowerCase() === nm; }) : null) || null;
+  }
+  var _findName = x.parentName || '';
   var lines = (x.scores || []).map(function (s) {
     return s.label + ': ' + (s.areas || []).map(function (a) { return String(a.name || '').replace(/\s*\(.*\)\s*$/, '') + ' ' + (a.score == null ? 'incomplete' : a.score) + (a.zone === 'below' ? ' (BELOW cut-off)' : a.zone === 'monitor' ? ' (monitor)' : ''); }).join(', ');
   }).join('\n');
@@ -79470,7 +79487,12 @@ window.asqLogInteraction = async function (contactId, token) {
       window._intPinnedContactId = c.id;
       inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
       var dd = document.getElementById('intContactDropdown'); if (dd) dd.classList.remove('open');
-    } else if (typeof _showToast === 'function') _showToast('This ASQ has no contact card (test link). Pick the family in Contact.', '#B45309');
+    } else {
+      /* No card found: type the parent's name so the matches drop down to pick from. */
+      var inp2 = document.getElementById('intContact');
+      if (inp2 && _findName) { inp2.value = _findName; inp2.dispatchEvent(new Event('input', { bubbles: true })); inp2.focus(); }
+      if (typeof _showToast === 'function') _showToast('No contact card matches this family yet. Pick them from the list, or add them.', '#B45309');
+    }
     var setSel = function (id, test) {
       var el = document.getElementById(id); if (!el) return;
       var o = Array.prototype.find.call(el.options || [], function (op) { return test(op.value || op.text || ''); });
