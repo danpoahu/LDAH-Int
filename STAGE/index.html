@@ -6777,7 +6777,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.128-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.129-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -8959,10 +8959,19 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
                           +'<button class="btn" style="font-size:.72rem;padding:5px 11px;background:#0891B2;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600;" onclick="event.stopPropagation();myDayOpenAsqReport()">Open ASQ report &rarr;</button>'
                           +'</div>';
                       /* Family returned an ASQ (v156.127-STAGE): straight to the full report. Shown on done tasks too so staff can re-open it later. */
-                      if(d.workflowStep==='asqFamilyReview'&&d.asqToken&&!actionBtn)
+                      if(d.workflowStep==='asqFamilyReview'&&d.asqToken&&!actionBtn){
+                        /* v156.129-STAGE: Call / Email the family + Log interaction (pre-filled, 524B 4.a ticked). */
+                        var _aqC=d.contactId&&typeof _allContacts!=='undefined'?(_allContacts||[]).find(function(c){return c.id===d.contactId;}):null;
+                        var _aqPh=d.familyPhone||(_aqC&&_aqC.phone)||'', _aqEm=d.familyEmail||(_aqC&&_aqC.email)||'';
+                        var _aqB='font-size:.72rem;padding:5px 11px;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600;text-decoration:none;';
                         actionBtn='<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px;">'
-                          +'<button class="btn" style="font-size:.72rem;padding:5px 11px;background:#0F766E;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600;" onclick="event.stopPropagation();asqFamReport('+_jsArg(d.asqToken)+')">Open ASQ report &#8599;</button>'
+                          +'<button class="btn" style="'+_aqB+'background:#0F766E;" onclick="event.stopPropagation();asqFamReport('+_jsArg(d.asqToken)+')">Open ASQ report &#8599;</button>'
+                          +(_aqPh?'<a class="btn" style="'+_aqB+'background:#16A34A;" href="tel:'+esc(String(_aqPh).replace(/[^0-9+]/g,''))+'" onclick="event.stopPropagation();">&#128222; Call '+esc(typeof ldahFormatPhone==='function'?ldahFormatPhone(_aqPh):_aqPh)+'</a>':'')
+                          +(_aqEm?'<a class="btn" style="'+_aqB+'background:#2563EB;" href="mailto:'+esc(_aqEm)+'" onclick="event.stopPropagation();">&#9993; Email '+esc(_aqEm)+'</a>':'')
+                          +'<button class="btn" style="'+_aqB+'background:#7C3AED;" onclick="event.stopPropagation();asqLogInteraction('+_jsArg(d.contactId||'')+','+_jsArg(d.asqToken)+')">+ Log interaction</button>'
+                          +(!_aqPh&&!_aqEm?'<span style="font-size:.72rem;color:#64748B;align-self:center;">No phone or email on file'+(d.contactId?'':' (test link, no contact card)')+'</span>':'')
                           +'</div>';
+                      }
                       // Training reminder (v151.77): Remind me later on the sign-in popup.
                       // Scan + upload a paper screening consent (v153.86): the upload opens right from the task.
                       if(r.bucket!=='done'&&(d.workflowStep==='screeningConsentUpload'||d.workflowStep==='screeningConsentMissing')&&d.contactId&&!actionBtn)
@@ -79429,6 +79438,43 @@ window._asqFamReportHtml = function (x, forms) {
     }
   });
   return h + '</div>';
+};
+/* Log the results conversation (v156.129-STAGE): opens a new interaction for the family
+   with the ASQ scores in the notes and 524B 4.a (individual assistance) ticked. */
+window.asqLogInteraction = async function (contactId, token) {
+  var c = contactId && typeof _allContacts !== 'undefined' ? (_allContacts || []).find(function (x) { return x.id === contactId; }) : null;
+  var x = {};
+  try { var sd = await db.collection('asqSends').doc(token).get(); x = sd.data() || {}; } catch (e) { /* not readable: open without scores */ }
+  var lines = (x.scores || []).map(function (s) {
+    return s.label + ': ' + (s.areas || []).map(function (a) { return String(a.name || '').replace(/\s*\(.*\)\s*$/, '') + ' ' + (a.score == null ? 'incomplete' : a.score) + (a.zone === 'below' ? ' (BELOW cut-off)' : a.zone === 'monitor' ? ' (monitor)' : ''); }).join(', ');
+  }).join('\n');
+  window.openModal();
+  setTimeout(function () {
+    if (c) {
+      var inp = document.getElementById('intContact'); inp.value = c.displayName || '';
+      window._intPinnedContactId = c.id;
+      inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
+      var dd = document.getElementById('intContactDropdown'); if (dd) dd.classList.remove('open');
+    } else if (typeof _showToast === 'function') _showToast('This ASQ has no contact card (test link). Pick the family in Contact.', '#B45309');
+    var setSel = function (id, test) {
+      var el = document.getElementById(id); if (!el) return;
+      var o = Array.prototype.find.call(el.options || [], function (op) { return test(op.value || op.text || ''); });
+      if (!o) return; el.value = o.value; el.dispatchEvent(new Event('change', { bubbles: true }));
+      if (typeof window._ixSyncChips === 'function') window._ixSyncChips(id);
+    };
+    setSel('intChannel', function (v) { return v === 'Outbound Phone'; });
+    setSel('intType', function (v) { return /^Tier 1/.test(v); });
+    var sum = document.getElementById('intSummary'); if (sum) sum.value = 'Went over ' + (x.childFirst || 'the child') + "'s ASQ results with the family";
+    var nt = document.getElementById('intNotes'); if (nt) nt.value = 'ASQ results' + (x.submittedDay ? ' (returned ' + x.submittedDay + ')' : '') + ':\n' + (lines || '(scores not available)') + '\n\n';
+    var box = document.getElementById('int524Box');
+    if (box && typeof window._int524Toggle === 'function') {
+      if (box.style.display === 'none' || !box.getAttribute('data-rendered')) window._int524Toggle();
+      if (box.style.display === 'none') box.style.display = '';
+      var cb = box.querySelector('input[data-m524="4.a"]'); if (cb) cb.checked = true;
+      if (typeof window._int524Count === 'function') window._int524Count();
+    }
+    if (nt) { nt.focus(); nt.setSelectionRange(nt.value.length, nt.value.length); }
+  }, 150);
 };
 window.asqFamReport = async function (token) {
   var o = document.getElementById('asqFamReportModal'); if (o) o.remove();
