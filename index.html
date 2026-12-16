@@ -6744,7 +6744,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.112</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v155.113</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -13636,6 +13636,8 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
               </label>
               <!-- v154.19-STAGE: emails the packet now and fills in the 7 brochures below. -->
               <button type="button" class="ix-pill" id="intAlohaBtn" onclick="_intEmailAlohaPacket()" data-tip="Emails this family the Aloha Packet now, signed by you, and records the 7 brochures under Materials distributed." style="cursor:pointer;">Email Aloha Packet</button>
+              <!-- v156.138-STAGE: case management families only; the audiologist's ear infection handout. -->
+              <button type="button" class="ix-pill" id="intOtitisBtn" onclick="_intEmailOtitis()" data-tip="Case management only. Emails this family the ear infection (otitis media) handout as a PDF, signed by you." style="cursor:pointer;display:none;">Email ear infection handout</button>
             </div>
           </div>
         </div>
@@ -22513,6 +22515,7 @@ var _photoPendingByIsland = {};
     var pill = document.getElementById('intCaseAdvPill');
     if (pill) pill.style.display = on ? 'inline-block' : 'none';
     window._intRefreshCaFlag();
+    if (window._intOtitisRefresh) window._intOtitisRefresh();
   };
 
   /* The purple ring is on when EITHER the family is already in advocacy (pill)
@@ -26912,6 +26915,80 @@ window.openContactDetail = async function(contactId) {
     });
     _ixSyncPills();
   };
+  /* Ear infection handout (v156.138-STAGE, Daniel 12-15). Case management families
+     only: the family has an open case file whose service level is management.
+     Sent by the sendOtitisHandoutEmail CF (emailLog + auditLog), PDF attached. */
+  window._isCaseMgmtFamily = async function(contactId) {
+    if (!contactId) return false;
+    try { await _getAdvocacyContactIds(); } catch (_) { return false; }
+    var i = (typeof _ctCaseInfo === 'object' && _ctCaseInfo) ? _ctCaseInfo[contactId] : null;
+    return !!(i && i.mg);
+  };
+  window._intOtitisContact = function() {
+    var name = ((document.getElementById('intContact') || {}).value || '').trim().toLowerCase();
+    if (!name) return null;
+    var pin = window._intPinnedContactId;
+    var list = Array.isArray(_allContacts) ? _allContacts : [];
+    return (pin && list.find(function(x) { return x.id === pin && (x.displayName || '').toLowerCase() === name; })) ||
+      list.find(function(x) { return (x.displayName || '').toLowerCase() === name; }) || null;
+  };
+  window._intOtitisRefresh = async function() {
+    var btn = document.getElementById('intOtitisBtn');
+    if (!btn) return;
+    var c = window._intOtitisContact();
+    var show = !!(c && await window._isCaseMgmtFamily(c.id));
+    var now = window._intOtitisContact();
+    if ((now && now.id) !== (c && c.id)) return;   // the name changed while we looked
+    btn.style.display = show ? '' : 'none';
+  };
+  window._otitisSend = async function(contactId, interactionId, force) {
+    try {
+      var idToken = await firebase.auth().currentUser.getIdToken();
+      var payload = { idToken: idToken, contactId: contactId, interactionId: interactionId || '' };
+      if (force) payload.force = true;
+      var res = await fetch('https://us-central1-ldah-932d5.cloudfunctions.net/sendOtitisHandoutEmail', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      });
+      var j = {}; try { j = await res.json(); } catch (_) {}
+      if (!res.ok) { _showToast(j.error || ('Ear infection handout NOT sent (HTTP ' + res.status + ').'), '#DC2626'); return null; }
+      if (j.skipped === 'recently-sent') {
+        var when = j.sentAt ? new Date(j.sentAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'recently';
+        if (confirm('The ear infection handout was already emailed to this family ' + when + (j.sentBy ? ' by ' + j.sentBy : '') + '. Send it again?')) {
+          return window._otitisSend(contactId, interactionId, true);
+        }
+        return null;
+      }
+      _showToast('Ear infection handout emailed to ' + ((j.sentTo || []).join(', ') || 'the family') + '.', '#16A34A');
+      return j;
+    } catch (e) {
+      _showToast('Ear infection handout NOT sent: ' + e.message, '#DC2626');
+      return null;
+    }
+  };
+  window._intEmailOtitis = async function() {
+    var c = window._intOtitisContact();
+    if (!c) { _showToast('Pick the family in Client / Entity first.', '#D97706'); return; }
+    if (!c.email) { _showToast((c.displayName || 'This contact') + ' has no email address on file.', '#D97706'); return; }
+    var btn = document.getElementById('intOtitisBtn');
+    if (btn) { btn.classList.remove('on'); btn.textContent = 'Sending...'; btn.disabled = true; }
+    var j = await window._otitisSend(c.id, '');
+    if (btn) { btn.disabled = false; btn.textContent = j ? 'Ear infection handout sent' : 'Email ear infection handout'; if (j) btn.classList.add('on'); }
+  };
+  window._ixOtitisFill = async function(contactId, c) {
+    var btn = document.getElementById('ixOtitisBtn');
+    if (!btn) return;
+    if (!c || !c.email || !(await window._isCaseMgmtFamily(contactId))) { btn.style.display = 'none'; return; }
+    btn.style.display = '';
+    var t = c.otitisHandoutEmailSentAt && c.otitisHandoutEmailSentAt.toDate ? c.otitisHandoutEmailSentAt.toDate() : null;
+    if (t) btn.title = 'Last sent ' + t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + (c.otitisHandoutEmailSentBy ? ' by ' + c.otitisHandoutEmailSentBy : '');
+  };
+  window._ixEmailOtitis = async function(contactId, interactionId) {
+    var btn = document.getElementById('ixOtitisBtn'), msg = document.getElementById('ixAlohaMsg');
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending...'; }
+    var j = await window._otitisSend(contactId, interactionId);
+    if (btn) { btn.disabled = false; btn.textContent = 'Email ear infection handout'; }
+    if (j && msg) msg.textContent = 'Ear infection handout sent just now to ' + ((j.sentTo || []).join(', ') || 'the family') + '.';
+  };
   window._caSendOpeningLetter = async function(contactId, advocateName, opts) {
     opts = opts || {};
     if (!contactId) return null;
@@ -29056,6 +29133,8 @@ window.openContactDetail = async function(contactId) {
     if (matList) { matList.innerHTML = ''; matList.removeAttribute('data-rendered'); }
     var alohaBtn = document.getElementById('intAlohaBtn');
     if (alohaBtn) { alohaBtn.classList.remove('on'); alohaBtn.textContent = 'Email Aloha Packet'; alohaBtn.disabled = false; }
+    var omBtn = document.getElementById('intOtitisBtn');
+    if (omBtn) { omBtn.classList.remove('on'); omBtn.textContent = 'Email ear infection handout'; omBtn.disabled = false; omBtn.style.display = 'none'; }
     // School meeting outcome (v150.40-STAGE); visibility follows _intRefreshCaFlag below.
     document.querySelectorAll('input[name="intMeetingOutcome"], input[name="intMeetingType"]').forEach(function(r) { r.checked = false; });
     var _mpl = document.getElementById('intMeetingParentLed');
@@ -30075,6 +30154,7 @@ window.openContactDetail = async function(contactId) {
             ((contactLookupId && !(window.isPartnerUser && window.isPartnerUser()))
               ? '<div class="ct-info-field" id="ixAlohaRow" style="grid-column:span 2;"><label>Aloha Packet</label><div class="val" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
                   '<button type="button" id="ixAlohaBtn" disabled onclick="_ixEmailAlohaPacket(' + _jsArg(contactLookupId) + ',' + _jsArg(docId) + ')" style="font-size:.82rem;padding:7px 14px;background:#1F6874;color:#fff;border:2px solid #E7BE02;border-radius:7px;cursor:pointer;font-weight:700;">Email Aloha Packet</button>' +
+                  '<button type="button" id="ixOtitisBtn" onclick="_ixEmailOtitis(' + _jsArg(contactLookupId) + ',' + _jsArg(docId) + ')" style="display:none;font-size:.82rem;padding:7px 14px;background:#fff;color:#1F6874;border:2px solid #1F6874;border-radius:7px;cursor:pointer;font-weight:700;">Email ear infection handout</button>' +
                   '<span id="ixAlohaMsg" style="font-size:.8rem;color:var(--text-soft);"></span>' +
                 '</div></div>'
               : '') +
@@ -30300,6 +30380,7 @@ window.openContactDetail = async function(contactId) {
               phoneEl.innerHTML = '<label>Phone</label><div class="val"><a href="tel:' + rsEscape(c.phone) + '" style="color:var(--ocean-deep);font-weight:700;">' + rsEscape(window.ldahFormatPhone(c.phone)) + '</a></div>';
             }
             window._ixAlohaFill(c);
+            window._ixOtitisFill(contactLookupId, c);
           }
         }).catch(function() {});
       }
