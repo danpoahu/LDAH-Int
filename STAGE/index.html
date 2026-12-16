@@ -6777,7 +6777,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.139-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.140-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -13688,6 +13688,8 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
               <button type="button" class="ix-pill" id="intAlohaBtn" onclick="_intEmailAlohaPacket()" data-tip="Emails this family the Aloha Packet now, signed by you, and records the 7 brochures under Materials distributed." style="cursor:pointer;">Email Aloha Packet</button>
               <!-- v156.138-STAGE: case management families only; the audiologist's ear infection handout. -->
               <button type="button" class="ix-pill" id="intOtitisBtn" onclick="_intEmailOtitis()" data-tip="Case management only. Emails this family the ear infection (otitis media) handout as a PDF, signed by you." style="cursor:pointer;display:none;">Email ear infection handout</button>
+              <!-- v156.140-STAGE: case management only; the paper ASQ-3 for the child's age, when the parent asks. -->
+              <button type="button" class="ix-pill" id="intAsqPaperBtn" onclick="_intEmailAsqPaper(this)" data-tip="Case management only. Emails the parent the paper ASQ-3 questionnaire for their child's age as a PDF, right now." style="cursor:pointer;display:none;">Email paper ASQ-3</button>
             </div>
           </div>
         </div>
@@ -25141,6 +25143,11 @@ window.openContactDetail = async function(contactId) {
           if (_srp.notScreening && _srp.notScreening.reason) { var _nsx = _srp.notScreening; _chips += '<span style="display:inline-block;font-size:.76rem;font-weight:700;color:#334155;background:#E2E8F0;border:1px solid #94A3B8;border-radius:999px;padding:3px 11px;margin:0 6px 4px 0;">Not screening: ' + rsEscape(_nsx.reason) + (_nsx.at ? ' &middot; ' + rsEscape(_rsDay(_nsx.at)) : '') + (_nsx.by ? ' &middot; marked by ' + rsEscape(_nsx.by) : '') + '</span>'; }
           if (/^yes$/i.test(String(_sk || '').trim())) _chips += '<span style="display:inline-block;font-size:.74rem;font-weight:700;color:#92400E;background:#FEF3C7;border-radius:999px;padding:3px 10px;margin:0 6px 4px 0;">Sick before signing</span>';
           if (_chips) scH += '<div style="margin-top:8px;">' + _chips + '</div>';
+          /* Case management handouts (Daniel 12-16): shown once the family is known to be case management. */
+          if (c.email) scH += '<div class="ct-cm-handouts" data-cid="' + contactId + '" style="display:none;margin-top:6px;">' +
+            '<button type="button" onclick="event.stopPropagation();_ctEmailOtitis(' + _jsArg(contactId) + ',this)" title="Emails the family the ear infection (otitis media) handout and logs it: Materials distributed, 524B 3.c, Ke Ola Mamo." style="font-size:.76rem;font-weight:700;color:#1F6874;background:#fff;border:1.5px solid #1F6874;border-radius:999px;padding:3px 11px;cursor:pointer;margin:0 6px 4px 0;">Email ear infection handout</button>' +
+            ((_ch.birthdate || _ch.birthday) ? '<button type="button" onclick="event.stopPropagation();_ctEmailAsqPaper(' + _jsArg(contactId) + ',' + _jsArg(_sid) + ',this)" title="Emails the parent the paper ASQ-3 for this child\'s age and logs it: Materials distributed, 524B 3.c, Ke Ola Mamo." style="font-size:.76rem;font-weight:700;color:#9D174D;background:#fff;border:1.5px solid #9D174D;border-radius:999px;padding:3px 11px;cursor:pointer;margin:0 6px 4px 0;">Email paper ASQ-3</button>' : '') +
+            '</div>';
           if (_res) {
             scH += '<div style="font-size:.76rem;color:#64748B;margin-top:2px;">' + (_res.resultsSentAt ? 'Results emailed to family ' + _rsDay(_res.resultsSentAt) + ((_res.resultsSendCount || 0) > 1 ? ' (' + _res.resultsSendCount + ' times)' : '') : '<span style="color:#B45309;font-weight:600;">Results not sent to family yet</span>') +
               (_res.schoolSentAt ? ' &middot; sent to school ' + _rsDay(_res.schoolSentAt) : '') + '</div>';
@@ -25287,7 +25294,7 @@ window.openContactDetail = async function(contactId) {
         var _scBody = window._scFormBtns ? window._scFormBtns(contactId, _scDocs, 'panel') : '';
         scH += '<div style="margin-top:10px;padding-top:8px;border-top:1px dashed #A7F3D0;display:flex;flex-wrap:wrap;align-items:center;gap:6px;">' + (_scBody || '') + _scUploadBtn + '</div>' + _scUploadMsg;
         scH += '<div id="ctAsqRes_' + contactId + '" style="margin-top:4px;"></div>';
-        setTimeout(function () { if (window._ctAsqFill) window._ctAsqFill(contactId); }, 0);
+        setTimeout(function () { if (window._ctAsqFill) window._ctAsqFill(contactId); if (window._ctHandoutFill) window._ctHandoutFill(contactId); }, 0);
         _scFoot = scH; scH = '';
       }
 
@@ -27014,12 +27021,14 @@ window.openContactDetail = async function(contactId) {
     var now = window._intOtitisContact();
     if ((now && now.id) !== (c && c.id)) return;   // the name changed while we looked
     btn.style.display = show ? '' : 'none';
+    var ab = document.getElementById('intAsqPaperBtn'); if (ab) ab.style.display = show ? '' : 'none';
   };
-  window._otitisSend = async function(contactId, interactionId, force) {
+  window._otitisSend = async function(contactId, interactionId, force, logInteraction) {
     try {
       var idToken = await firebase.auth().currentUser.getIdToken();
       var payload = { idToken: idToken, contactId: contactId, interactionId: interactionId || '' };
       if (force) payload.force = true;
+      if (logInteraction) payload.logInteraction = true;
       var res = await fetch('https://us-central1-ldah-932d5.cloudfunctions.net/sendOtitisHandoutEmail', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
       });
@@ -27028,7 +27037,7 @@ window.openContactDetail = async function(contactId) {
       if (j.skipped === 'recently-sent') {
         var when = j.sentAt ? new Date(j.sentAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'recently';
         if (confirm('The ear infection handout was already emailed to this family ' + when + (j.sentBy ? ' by ' + j.sentBy : '') + '. Send it again?')) {
-          return window._otitisSend(contactId, interactionId, true);
+          return window._otitisSend(contactId, interactionId, true, logInteraction);
         }
         return null;
       }
@@ -27047,12 +27056,114 @@ window.openContactDetail = async function(contactId) {
     if (btn) { btn.classList.remove('on'); btn.textContent = 'Sending...'; btn.disabled = true; }
     var j = await window._otitisSend(c.id, '');
     if (btn) { btn.disabled = false; btn.textContent = j ? 'Ear infection handout sent' : 'Email ear infection handout'; if (j) btn.classList.add('on'); }
+    if (j) window._intMarkHandout(j.material || 'Ear Infections (Otitis Media) Handout');
+  };
+  /* A handout sent from New Interaction (Daniel 12-16): Materials distributed gets the
+     item, 524B 3.c (materials to parents) is checked, and the grant is Ke Ola Mamo
+     when none is picked yet. Saved with the record like any other tick. */
+  window._intMarkHandout = function(label) {
+    var cb = document.getElementById('intMaterials');
+    if (cb && !cb.checked) cb.checked = true;
+    _toggleMaterialsPicker('int');
+    var el = Array.prototype.find.call(document.querySelectorAll('#intMaterialsList .intMatDistrib'), function(x) { return x.getAttribute('data-label') === label; });
+    if (el) { if (!(Number(el.value) >= 1)) el.value = 1; }
+    else {
+      var on = document.querySelector('#intMaterialsList .intMatOtherName'), oc = document.querySelector('#intMaterialsList .intMatOtherCount');
+      if (on && !on.value) { on.value = label; if (oc && !(Number(oc.value) >= 1)) oc.value = 1; }
+    }
+    var box = document.getElementById('int524Box');
+    if (box && !box.getAttribute('data-rendered')) { window._int524Toggle(); }
+    var m = document.querySelector('#int524Box input[data-m524="3.c"]');
+    if (m && !m.checked) { m.checked = true; window._int524Count(); }
+    var g = document.getElementById('intGrant');
+    if (g && !g.value.trim()) { g.value = 'Ke Ola Mamo'; try { window._grantChips('intGrant'); } catch (_) {} }
+    if (window._ixSyncPills) window._ixSyncPills();
+  };
+  /* Paper ASQ-3 (Daniel 12-16): which child, when the card has more than one. */
+  window._ixPickChild = function(anchor, contact, cb) {
+    var kids = (Array.isArray(contact.screenings) ? contact.screenings : []).filter(function(s) { var c = s.child || {}; return s.id && (c.birthdate || c.birthday); });
+    var seen = {}; kids = kids.filter(function(s) { var c = s.child || {}, k = (String(c.firstName || '') + '|' + (c.birthdate || c.birthday)).toLowerCase(); if (seen[k]) return false; seen[k] = 1; return true; });
+    if (!kids.length) { _showToast('No child with a birthdate on this card, so the age can\'t be picked.', '#D97706'); return; }
+    if (kids.length === 1) { cb(kids[0].id); return; }
+    var old = document.getElementById('ixChildMenu'); if (old) old.remove();
+    var r = anchor.getBoundingClientRect(), m = document.createElement('div');
+    m.id = 'ixChildMenu';
+    m.style.cssText = 'position:fixed;z-index:100000;left:' + Math.max(8, r.left) + 'px;top:' + (r.bottom + 4) + 'px;background:#fff;border:1px solid #CBD5E1;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:6px;min-width:200px;';
+    m.innerHTML = '<div style="font-size:.74rem;color:#64748B;padding:4px 8px;">Which child?</div>' + kids.map(function(s) {
+      var c = s.child || {};
+      return '<button type="button" data-sid="' + rsEscape(s.id) + '" style="display:block;width:100%;text-align:left;font:inherit;font-size:.86rem;padding:7px 10px;border:none;background:none;border-radius:6px;cursor:pointer;">' + rsEscape([c.firstName, c.lastName].filter(Boolean).join(' ') || 'Child') + ' <span style="color:#64748B;font-size:.76rem;">' + rsEscape(c.birthdate || c.birthday || '') + '</span></button>';
+    }).join('');
+    document.body.appendChild(m);
+    m.querySelectorAll('button').forEach(function(b) { b.onmouseover = function() { b.style.background = '#F1F5F9'; }; b.onmouseout = function() { b.style.background = 'none'; }; b.onclick = function() { m.remove(); cb(b.getAttribute('data-sid')); }; });
+    setTimeout(function() { document.addEventListener('mousedown', function off(ev) { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener('mousedown', off); } }); }, 0);
+  };
+  window._asqPaperSend = async function(contactId, screeningId, interactionId, logInteraction) {
+    try {
+      var idToken = await firebase.auth().currentUser.getIdToken();
+      var payload = { idToken: idToken, contactId: contactId, screeningId: screeningId, interactionId: interactionId || '' };
+      if (logInteraction) payload.logInteraction = true;
+      var res = await fetch('https://us-central1-ldah-932d5.cloudfunctions.net/sendAsqPaperEmail', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      });
+      var j = {}; try { j = await res.json(); } catch (_) {}
+      if (!res.ok) { _showToast(j.error || ('Paper ASQ-3 NOT sent (HTTP ' + res.status + ').'), '#DC2626'); return null; }
+      _showToast('Paper ' + (j.form || 'ASQ-3') + ' questionnaire emailed to ' + ((j.sentTo || []).join(', ') || 'the family') + (j.recorded === 'logged' ? ', and logged as an interaction.' : '.'), '#16A34A');
+      return j;
+    } catch (e) { _showToast('Paper ASQ-3 NOT sent: ' + e.message, '#DC2626'); return null; }
+  };
+  async function _ixContactFull(id) {
+    var c = (Array.isArray(_allContacts) ? _allContacts : []).find(function(x) { return x.id === id; });
+    if (c && Array.isArray(c.screenings)) return c;
+    var d = await db.collection('contacts').doc(id).get();
+    return d.exists ? Object.assign({ id: d.id }, d.data()) : null;
+  }
+  window._intEmailAsqPaper = async function(btn) {
+    var c0 = window._intOtitisContact();
+    if (!c0) { _showToast('Pick the family in Client / Entity first.', '#D97706'); return; }
+    var c = await _ixContactFull(c0.id);
+    if (!c || !c.email) { _showToast((c0.displayName || 'This contact') + ' has no email address on file.', '#D97706'); return; }
+    window._ixPickChild(btn, c, async function(sid) {
+      btn.classList.remove('on'); btn.textContent = 'Sending...'; btn.disabled = true;
+      var j = await window._asqPaperSend(c.id, sid, '', false);
+      btn.disabled = false; btn.textContent = j ? 'Paper ASQ-3 sent' : 'Email paper ASQ-3'; if (j) btn.classList.add('on');
+      if (j) window._intMarkHandout(j.material || 'ASQ-3 Questionnaire (paper)');
+    });
+  };
+  /* Existing interaction: the server records the material, 3.c and the grant on it. */
+  window._ixEmailAsqPaper = async function(contactId, interactionId, btn) {
+    var c = await _ixContactFull(contactId);
+    if (!c) return;
+    window._ixPickChild(btn, c, async function(sid) {
+      btn.disabled = true; btn.textContent = 'Sending...';
+      var j = await window._asqPaperSend(contactId, sid, interactionId, false);
+      btn.disabled = false; btn.textContent = 'Email paper ASQ-3';
+      var msg = document.getElementById('ixAlohaMsg');
+      if (j && msg) msg.textContent = 'Paper ' + (j.form || 'ASQ-3') + ' sent just now; recorded under Materials distributed and 524B 3.c.';
+    });
+  };
+  /* Contact card, a child's screening row (Daniel 12-16): case management families
+     only. No interaction is open here, so the server logs one (Email, Closed, Ke Ola
+     Mamo, the material and 524B 3.c). */
+  window._ctHandoutFill = async function(contactId) {
+    var show = await window._isCaseMgmtFamily(contactId);
+    document.querySelectorAll('.ct-cm-handouts[data-cid="' + contactId + '"]').forEach(function(el) { el.style.display = show ? '' : 'none'; });
+  };
+  window._ctEmailOtitis = async function(contactId, btn) {
+    btn.disabled = true; var t = btn.textContent; btn.textContent = 'Sending...';
+    var j = await window._otitisSend(contactId, '', false, true);
+    btn.disabled = false; btn.textContent = j ? 'Ear infection handout sent' : t;
+  };
+  window._ctEmailAsqPaper = async function(contactId, screeningId, btn) {
+    btn.disabled = true; var t = btn.textContent; btn.textContent = 'Sending...';
+    var j = await window._asqPaperSend(contactId, screeningId, '', true);
+    btn.disabled = false; btn.textContent = j ? 'Paper ASQ-3 sent' : t;
   };
   window._ixOtitisFill = async function(contactId, c) {
     var btn = document.getElementById('ixOtitisBtn');
     if (!btn) return;
-    if (!c || !c.email || !(await window._isCaseMgmtFamily(contactId))) { btn.style.display = 'none'; return; }
-    btn.style.display = '';
+    var pb = document.getElementById('ixAsqPaperBtn');
+    if (!c || !c.email || !(await window._isCaseMgmtFamily(contactId))) { btn.style.display = 'none'; if (pb) pb.style.display = 'none'; return; }
+    btn.style.display = ''; if (pb) pb.style.display = '';
     var t = c.otitisHandoutEmailSentAt && c.otitisHandoutEmailSentAt.toDate ? c.otitisHandoutEmailSentAt.toDate() : null;
     if (t) btn.title = 'Last sent ' + t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + (c.otitisHandoutEmailSentBy ? ' by ' + c.otitisHandoutEmailSentBy : '');
   };
@@ -30237,6 +30348,7 @@ window.openContactDetail = async function(contactId) {
             ((contactLookupId && !(window.isPartnerUser && window.isPartnerUser()))
               ? '<div class="ct-info-field" id="ixAlohaRow" style="grid-column:span 2;"><label>Aloha Packet</label><div class="val" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
                   '<button type="button" id="ixAlohaBtn" disabled onclick="_ixEmailAlohaPacket(' + _jsArg(contactLookupId) + ',' + _jsArg(docId) + ')" style="font-size:.82rem;padding:7px 14px;background:#1F6874;color:#fff;border:2px solid #E7BE02;border-radius:7px;cursor:pointer;font-weight:700;">Email Aloha Packet</button>' +
+                  '<button type="button" id="ixAsqPaperBtn" onclick="_ixEmailAsqPaper(' + _jsArg(contactLookupId) + ',' + _jsArg(docId) + ',this)" style="display:none;font-size:.82rem;padding:7px 14px;background:#fff;color:#9D174D;border:2px solid #9D174D;border-radius:7px;cursor:pointer;font-weight:700;">Email paper ASQ-3</button>' +
                   '<button type="button" id="ixOtitisBtn" onclick="_ixEmailOtitis(' + _jsArg(contactLookupId) + ',' + _jsArg(docId) + ')" style="display:none;font-size:.82rem;padding:7px 14px;background:#fff;color:#1F6874;border:2px solid #1F6874;border-radius:7px;cursor:pointer;font-weight:700;">Email ear infection handout</button>' +
                   '<span id="ixAlohaMsg" style="font-size:.8rem;color:var(--text-soft);"></span>' +
                 '</div></div>'
