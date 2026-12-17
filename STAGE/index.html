@@ -6777,7 +6777,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.144-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.145-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -16362,15 +16362,23 @@ var _photoPendingByIsland = {};
       if (Date.now() - last < 10 * 60 * 1000) { console.warn('Firestore repair already tried in the last 10 minutes; not looping.'); return; }
       try { localStorage.setItem(KEY, String(Date.now())); } catch (e) {}
       try { var t = document.createElement('div'); t.textContent = 'Fixing a stored-data problem in this browser. DAN will reload in a moment\u2026'; t.style.cssText = 'position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:2147483647;background:#0F766E;color:#fff;padding:12px 18px;border-radius:10px;font:600 14px system-ui,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.25);'; document.body.appendChild(t); } catch (e) {}
-      try { await firebase.firestore().terminate(); } catch (e) {}
-      try { await firebase.firestore().clearPersistence(); } catch (e) { console.warn('clearPersistence:', e && e.message); }
+      /* v156.145-STAGE: never wait forever. clearPersistence and deleteDatabase both
+         hang while another DAN tab or the installed app holds the data open,
+         which left the message on screen and DAN stopped (Leilani, Dec 17).
+         Reload after 4 seconds whatever happens, and from now on this browser
+         runs without the offline copy, so the broken copy can't come back. */
+      try { localStorage.setItem('dan_fsNoPersist', '1'); } catch (e) {}
+      setTimeout(function () { location.reload(); }, 4000);
+      var cap = function (p) { return Promise.race([p, new Promise(function (r) { setTimeout(r, 2500); })]); };
+      try { await cap(firebase.firestore().terminate()); } catch (e) {}
+      try { await cap(firebase.firestore().clearPersistence()); } catch (e) { console.warn('clearPersistence:', e && e.message); }
       try {
         if (indexedDB.databases) {
-          var dbs = await indexedDB.databases();
-          dbs.forEach(function (d) { if (d && d.name && /^firestore\//.test(d.name)) indexedDB.deleteDatabase(d.name); });
+          var dbs = await cap(indexedDB.databases());
+          (dbs || []).forEach(function (d) { if (d && d.name && /^firestore\//.test(d.name)) indexedDB.deleteDatabase(d.name); });
         }
       } catch (e) {}
-      setTimeout(function () { location.reload(); }, 1500);
+      setTimeout(function () { location.reload(); }, 300);
     }
     window._danFsRepair = repair;
     window.addEventListener('error', function (e) { if (isBroken(e.error || e.message)) repair(); });
@@ -16381,7 +16389,8 @@ var _photoPendingByIsland = {};
     });
   })();
 
-  if (!_isSafari) {
+  var _fsNoPersist = false; try { _fsNoPersist = localStorage.getItem('dan_fsNoPersist') === '1'; } catch (e) {}
+  if (!_isSafari && !_fsNoPersist) {
     db.enablePersistence({ synchronizeTabs: true }).catch(function(err) {
       if (err.code === 'failed-precondition') {
         console.warn('Persistence failed: multiple tabs open');
