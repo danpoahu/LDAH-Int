@@ -6788,7 +6788,7 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
 
     <main class="main">
       <header class="topbar">
-        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.156-STAGE</span>
+        <span id="buildVersion" style="position:absolute;top:4px;right:8px;font-size:.65rem;color:rgba(100,116,139,.55);font-weight:700;pointer-events:none;z-index:1;">v156.157-STAGE</span>
 
         <!-- Logo spans both rows -->
         <div class="topbar-left">
@@ -13777,9 +13777,21 @@ document.addEventListener('DOMContentLoaded', function(){ window._ldahMarkLook()
               <button type="button" class="ix-pill" id="intOtitisBtn" onclick="_intEmailOtitis()" data-tip="Case management only. Emails this family the ear infection (otitis media) handout as a PDF, signed by you." style="cursor:pointer;display:none;">Email ear infection handout</button>
               <!-- v156.140-STAGE: case management only; the paper ASQ-3 for the child's age, when the parent asks. -->
               <button type="button" class="ix-pill" id="intAsqPaperBtn" onclick="_intEmailAsqPaper(this)" data-tip="Case management only. Emails the parent the paper ASQ-3 questionnaire for their child's age as a PDF, right now." style="cursor:pointer;display:none;">Email paper ASQ-3</button>
+              <!-- Screening follow-up (2026-12-30): only for a family with a child who did not pass. Sends nothing. -->
+              <label class="ix-pill" id="intSfEduPill" style="display:none;" data-tip="You talked with the family about ear infections (otitis media). A phone conversation counts. Nothing is sent to them.">
+                <input type="checkbox" id="intSfEdu" onchange="_ixSyncPills();_sfFormSync()">
+                Received education
+              </label>
+              <label class="ix-pill" id="intSfMedPill" style="display:none;" data-tip="You talked with the family about seeing a doctor or eye doctor after the screening. Nothing is sent to them.">
+                <input type="checkbox" id="intSfMed" onchange="_ixSyncPills();_sfFormSync()">
+                Referred for medical evaluation
+              </label>
             </div>
           </div>
         </div>
+
+        <!-- Which child the screening follow-up is about; shown only when there is more than one -->
+        <div id="intSfKids" class="field" style="display:none;grid-column: span 2;"></div>
 
         <!-- 524B measures (2026-11-13), filled by _int524Toggle -->
         <div id="int524Box" class="field" style="display:none;grid-column: span 2;"></div>
@@ -27115,6 +27127,158 @@ window.openContactDetail = async function(contactId) {
   /* Ear infection handout (v156.138-STAGE, Daniel 12-15). Case management families
      only: the family has an open case file whose service level is management.
      Sent by the sendOtitisHandoutEmail CF (emailLog + auditLog), PDF attached. */
+  /* Screening follow-up (2026-12-30, agreed 12-02): "Received education" (ear
+     infections) and "Referred for medical evaluation", ticked on the interaction
+     where the parent consultant talked with the family. Saved as
+       screeningFollowUp: { education, medicalEval, kids: [{ key, name }] }
+     key = the child's name, letters only, the same key the Ke Ola Mamo report uses.
+     Offered only when a child did not pass a hearing or vision screening (the same
+     rule as the report). Education is about ear infections, so it is offered only
+     when a child did not pass HEARING. Records only; no function watches the field. */
+  window._sfKey = function(v) { return String(v || '').toLowerCase().replace(/[^a-z]/g, ''); };
+  window._sfKidsOf = function(c) {
+    var out = [], by = {};
+    (c && Array.isArray(c.screenings) ? c.screenings : []).forEach(function(s) {
+      if (!s || s.notScreening) return;
+      var h = false, v = false, ty = String(s.screeningType || '').toLowerCase();
+      if (ty) { var bad = String(s.outcome || '').toLowerCase() === 'refer'; h = bad && ty === 'hearing'; v = bad && ty === 'vision'; }
+      else if (s.results) {
+        var r = s.results, ab = s.absent || {}, oae = (r.hearing || {}).oae || {}, dist = (r.vision || {}).distance || {};
+        h = !ab.hearing && (oae.right === 'Fail' || oae.left === 'Fail');
+        v = !ab.vision && (dist.right === 'Fail' || dist.left === 'Fail');
+      }
+      if (!h && !v) return;
+      var nm = String(s.childName || (s.child ? [s.child.firstName, s.child.lastName].filter(Boolean).join(' ') : '')).trim(), k = window._sfKey(nm);
+      if (!by[k]) { by[k] = { key: k, name: nm || 'Child', hearing: false, vision: false }; out.push(by[k]); }
+      if (h) by[k].hearing = true;
+      if (v) by[k].vision = true;
+    });
+    return out;
+  };
+  window._sfKidsHtml = function(cls, kids, on) {
+    return '<div style="font-size:.8rem;color:var(--text-soft);margin-bottom:5px;">Which child was this about?</div>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:6px 18px;">' + kids.map(function(k) {
+        return '<label style="display:inline-flex;gap:7px;align-items:center;font-size:.86rem;font-weight:500;cursor:pointer;margin:0;"><input type="checkbox" class="' + cls + '" data-key="' + rsEscape(k.key) + '"' + (on(k) ? ' checked' : '') + ' style="width:auto;margin:0;">' +
+          rsEscape(k.name) + ' <span style="color:var(--text-soft);font-size:.78rem;">did not pass ' + (k.hearing && k.vision ? 'hearing and vision' : k.hearing ? 'hearing' : 'vision') + '</span></label>';
+      }).join('') + '</div>';
+  };
+  window._sfText = function(f) {
+    if (!f || !(f.education || f.medicalEval)) return '';
+    var who = (Array.isArray(f.kids) ? f.kids : []).map(function(k) { return k && k.name; }).filter(Boolean).join(', ');
+    return [f.education ? 'Received education' : '', f.medicalEval ? 'Referred for medical evaluation' : ''].filter(Boolean).join(' and ') + (who ? ' (' + who + ')' : '');
+  };
+  window._sfSig = function(f) {
+    if (!f || !(f.education || f.medicalEval)) return '';
+    return (f.education ? 'e' : '') + (f.medicalEval ? 'm' : '') + ':' + (f.kids || []).map(function(k) { return k.key; }).sort().join('|');
+  };
+  window._sfBuild = function(edu, med, kids, cls) {
+    if (!edu && !med) return null;
+    var pick = kids;
+    if (kids.length > 1) {
+      var on = {};
+      document.querySelectorAll('.' + cls + ':checked').forEach(function(i) { on[i.getAttribute('data-key')] = 1; });
+      pick = kids.filter(function(k) { return on[k.key]; });
+    }
+    if (!pick.length) return { error: 'Choose which child the screening follow-up was about.' };
+    if (edu && !pick.some(function(k) { return k.hearing; })) return { error: 'Received education is about ear infections. Choose a child who did not pass hearing, or untick it.' };
+    return { education: !!edu, medicalEval: !!med, kids: pick.map(function(k) { return { key: k.key, name: k.name }; }) };
+  };
+  /* New Interaction */
+  window._sfForm = { cid: '', kids: [] };
+  window._sfFormClear = function() {
+    window._sfForm = { cid: '', kids: [] };
+    ['intSfEdu', 'intSfMed'].forEach(function(i) { var el = document.getElementById(i); if (el) el.checked = false; });
+    ['intSfEduPill', 'intSfMedPill', 'intSfKids'].forEach(function(i) { var el = document.getElementById(i); if (el) el.style.display = 'none'; });
+    var h = document.getElementById('intSfKids'); if (h) h.innerHTML = '';
+    if (window._ixSyncPills) window._ixSyncPills();
+  };
+  window._sfFormSync = function() {
+    var h = document.getElementById('intSfKids'); if (!h) return;
+    var any = document.getElementById('intSfEdu').checked || document.getElementById('intSfMed').checked;
+    h.style.display = (any && window._sfForm.kids.length > 1) ? '' : 'none';
+  };
+  window._sfFormRefresh = async function() {
+    if (!document.getElementById('intSfEduPill')) return;
+    var c = window._intOtitisContact(), cid = (c && c.id) || '';
+    if (window._sfForm.cid === cid) return;
+    window._sfFormClear();
+    window._sfForm.cid = cid;
+    if (!cid || (window.isPartnerUser && window.isPartnerUser())) return;
+    var full = await _ixContactFull(cid);
+    if (window._sfForm.cid !== cid) return;   // the name changed while we looked
+    var kids = window._sfKidsOf(full);
+    if (!kids.length) return;
+    window._sfForm.kids = kids;
+    document.getElementById('intSfEduPill').style.display = kids.some(function(k) { return k.hearing; }) ? '' : 'none';
+    document.getElementById('intSfMedPill').style.display = '';
+    document.getElementById('intSfKids').innerHTML = window._sfKidsHtml('intSfKid', kids, function() { return false; });
+    window._sfFormSync();
+  };
+  window._sfFormRead = function() {
+    var e = document.getElementById('intSfEdu'), m = document.getElementById('intSfMed');
+    if (!e || !m) return null;
+    return window._sfBuild(e.checked, m.checked, window._sfForm.kids, 'intSfKid');
+  };
+  /* The ear infection handout is education: tick it for the children who did not pass hearing. */
+  window._sfFormHandout = function() {
+    var hk = window._sfForm.kids.filter(function(k) { return k.hearing; }), cb = document.getElementById('intSfEdu');
+    if (!cb || !hk.length || cb.checked) return;
+    cb.checked = true;
+    var any = document.querySelector('.intSfKid:checked');
+    if (!any) hk.forEach(function(k) { var i = document.querySelector('.intSfKid[data-key="' + k.key + '"]'); if (i) i.checked = true; });
+    window._ixSyncPills(); window._sfFormSync();
+  };
+  /* Same, for a handout sent from a saved interaction or logged from the contact card. */
+  window._sfHandoutSaved = async function(contactId, interactionId) {
+    if (!contactId || !interactionId) return;
+    try {
+      var hk = window._sfKidsOf(await _ixContactFull(contactId)).filter(function(k) { return k.hearing; });
+      if (!hk.length) return;
+      var ref = db.collection('interactions').doc(interactionId), snap = await ref.get();
+      if (!snap.exists) return;
+      var was = (snap.data() || {}).screeningFollowUp;
+      if (was && was.education) return;
+      var kids = (was && Array.isArray(was.kids)) ? was.kids.slice() : [];
+      hk.forEach(function(k) { if (!kids.some(function(x) { return x.key === k.key; })) kids.push({ key: k.key, name: k.name }); });
+      var f = { education: true, medicalEval: !!(was && was.medicalEval), kids: kids };
+      await ref.update({ screeningFollowUp: f, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+      if (window._ixViewSf && window._ixViewSf.id === interactionId) window._sfCardFill(window._ixViewSf.contact, f, interactionId);
+    } catch (e) { console.warn('Screening follow-up tick failed:', e.message); _showToast('The handout went out, but "Received education" was not ticked. Please tick it on the interaction.', '#D97706'); }
+  };
+  /* Saved interaction, under Also recorded */
+  window._sfCardFill = function(contact, f, docId) {
+    var host = document.getElementById('ixSfRow'); if (!host) return;
+    var kids = (window.isPartnerUser && window.isPartnerUser()) ? [] : window._sfKidsOf(contact), txt = window._sfText(f);
+    window._ixViewSf = { id: docId, contact: contact, saved: f || null, kids: kids };
+    if (!kids.length && !txt) { host.innerHTML = ''; return; }
+    var can = host.getAttribute('data-can') === '1' && kids.length;
+    host.innerHTML = '<div style="display:grid;grid-template-columns:minmax(110px,160px) 1fr;gap:8px;padding:7px 0;border-top:1px solid rgba(0,0,0,.05);font-size:.85rem;">' +
+      '<div style="font-weight:700;color:var(--text-soft);font-size:.76rem;">Screening follow-up</div><div><span id="ixSfText">' + (txt ? rsEscape(txt) : 'Not marked') + '</span>' +
+      (can ? '<a href="#" style="font-size:.76rem;margin-left:8px;" onclick="_sfCardEdit(event)">Change</a><div id="ixSfBox" data-open="0" style="display:none;margin-top:8px;"></div>' : '') + '</div></div>';
+  };
+  window._sfCardEdit = function(e) {
+    if (e) e.preventDefault();
+    var box = document.getElementById('ixSfBox'), v = window._ixViewSf; if (!box || !v) return;
+    var show = box.style.display === 'none', f = v.saved || {};
+    if (show) {
+      var tick = function(id, label, on) { return '<label style="display:inline-flex;gap:7px;align-items:center;font-size:.86rem;font-weight:600;cursor:pointer;margin:0 18px 6px 0;"><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') + ' style="width:auto;margin:0;">' + label + '</label>'; };
+      box.innerHTML = '<div style="font-size:.74rem;color:var(--text-soft);margin:0 0 6px;">Tick what you covered with the family, then Save.</div>' +
+        ((v.kids.some(function(k) { return k.hearing; }) || f.education) ? tick('ixSfEdu', 'Received education (ear infections)', f.education) : '') +
+        tick('ixSfMed', 'Referred for medical evaluation', f.medicalEval) +
+        (v.kids.length > 1 ? window._sfKidsHtml('ixSfKid', v.kids, function(k) { return (f.kids || []).some(function(x) { return x.key === k.key; }); }) : '');
+    }
+    box.style.display = show ? '' : 'none';
+    box.setAttribute('data-open', show ? '1' : '0');   // closing it again drops the change
+  };
+  /* null = editor closed; otherwise { dirty, value, error } */
+  window._sfCardRead = function() {
+    var box = document.getElementById('ixSfBox'), v = window._ixViewSf;
+    if (!box || !v || box.getAttribute('data-open') !== '1') return null;
+    var e = document.getElementById('ixSfEdu'), m = document.getElementById('ixSfMed');
+    var f = window._sfBuild(!!(e && e.checked), !!(m && m.checked), v.kids, 'ixSfKid');
+    if (f && f.error) return { dirty: true, error: f.error };
+    return { dirty: window._sfSig(f) !== window._sfSig(v.saved), value: f };
+  };
   window._isCaseMgmtFamily = async function(contactId) {
     if (!contactId) return false;
     try { await _getAdvocacyContactIds(); } catch (_) { return false; }
@@ -27130,6 +27294,7 @@ window.openContactDetail = async function(contactId) {
       list.find(function(x) { return (x.displayName || '').toLowerCase() === name; }) || null;
   };
   window._intOtitisRefresh = async function() {
+    if (window._sfFormRefresh) window._sfFormRefresh();
     var btn = document.getElementById('intOtitisBtn');
     if (!btn) return;
     var c = window._intOtitisContact();
@@ -27172,7 +27337,7 @@ window.openContactDetail = async function(contactId) {
     if (btn) { btn.classList.remove('on'); btn.textContent = 'Sending...'; btn.disabled = true; }
     var j = await window._otitisSend(c.id, '');
     if (btn) { btn.disabled = false; btn.textContent = j ? 'Ear infection handout sent' : 'Email ear infection handout'; if (j) btn.classList.add('on'); }
-    if (j) window._intMarkHandout(j.material || 'Ear Infections (Otitis Media) Handout');
+    if (j) { window._intMarkHandout(j.material || 'Ear Infections (Otitis Media) Handout'); window._sfFormHandout(); }
   };
   /* A handout sent from New Interaction (Daniel 12-16): Materials distributed gets the
      item, 524B 3.c (materials to parents) is checked, and the grant is Ke Ola Mamo
@@ -27266,6 +27431,7 @@ window.openContactDetail = async function(contactId) {
   window._ctEmailOtitis = async function(contactId, btn) {
     btn.disabled = true; var t = btn.textContent; btn.textContent = 'Sending...';
     var j = await window._otitisSend(contactId, '', false, true);
+    if (j && j.interactionLogged) await window._sfHandoutSaved(contactId, j.interactionLogged);
     btn.disabled = false; btn.textContent = j ? 'Ear infection handout sent' : t;
   };
   window._ctEmailAsqPaper = async function(contactId, screeningId, btn) {
@@ -27286,6 +27452,7 @@ window.openContactDetail = async function(contactId) {
     var btn = document.getElementById('ixOtitisBtn'), msg = document.getElementById('ixAlohaMsg');
     if (btn) { btn.disabled = true; btn.textContent = 'Sending...'; }
     var j = await window._otitisSend(contactId, interactionId);
+    if (j) await window._sfHandoutSaved(contactId, interactionId);
     if (btn) { btn.disabled = false; btn.textContent = 'Email ear infection handout'; }
     if (j && msg) msg.textContent = 'Ear infection handout sent just now to ' + ((j.sentTo || []).join(', ') || 'the family') + '.';
   };
@@ -27937,6 +28104,10 @@ window.openContactDetail = async function(contactId) {
       return;
     }
 
+    // Screening follow-up (2026-12-30): checked before anything is written.
+    var _sf = window._sfFormRead ? window._sfFormRead() : null;
+    if (_sf && _sf.error) { alert(_sf.error); return; }
+
     // Double-submit guard (v146.0.3) — block a second concurrent save (rapid
     // double-click / Enter) from creating a duplicate interaction. Set only
     // after validation passes; cleared in finally so a failed save can retry.
@@ -27985,6 +28156,8 @@ window.openContactDetail = async function(contactId) {
     if (_m524.length) data.measure524 = _m524;
     var _m524g = window._m524GrpRead('int', document.getElementById('int524Box'));   /* 5.a group (2026-11-25) */
     if (_m524g) data.measure524Group = _m524g;
+
+    if (_sf && contactId && contactId === window._sfForm.cid) data.screeningFollowUp = _sf;
 
     // Materials distributed (v145.2.0) — additive; only written when logged.
     var _matDist = _collectInteractionMaterials();
@@ -29439,6 +29612,7 @@ window.openContactDetail = async function(contactId) {
     if (alohaBtn) { alohaBtn.classList.remove('on'); alohaBtn.textContent = 'Email Aloha Packet'; alohaBtn.disabled = false; }
     var omBtn = document.getElementById('intOtitisBtn');
     if (omBtn) { omBtn.classList.remove('on'); omBtn.textContent = 'Email ear infection handout'; omBtn.disabled = false; omBtn.style.display = 'none'; }
+    if (window._sfFormClear) window._sfFormClear();   // Screening follow-up (2026-12-30)
     // School meeting outcome (v150.40-STAGE); visibility follows _intRefreshCaFlag below.
     document.querySelectorAll('input[name="intMeetingOutcome"], input[name="intMeetingType"]').forEach(function(r) { r.checked = false; });
     var _mpl = document.getElementById('intMeetingParentLed');
@@ -30698,6 +30872,7 @@ window.openContactDetail = async function(contactId) {
             }
             window._ixAlohaFill(c);
             window._ixOtitisFill(contactLookupId, c);
+            window._sfCardFill(c, d.screeningFollowUp, docId);
           }
         }).catch(function() {});
       }
@@ -31446,13 +31621,18 @@ window.openContactDetail = async function(contactId) {
     var _wasMat      = window._ixViewMat || { md: {}, mo: [] };
     var matDirty     = matOn && window._ixMatKey(newMat.counts, newMat.other) !== window._ixMatKey(_wasMat.md, _wasMat.mo);
 
+    // Screening follow-up (2026-12-30). Read only while its editor is open.
+    var sf           = window._sfCardRead ? window._sfCardRead() : null;
+    var sfDirty      = !!(sf && sf.dirty);
+
     if (!statusDirty && !presDirty && !ownerDirty && !advDirty && !fuDirty && !svcDirty && !mtgDirty && !mtyDirty &&
-        !chDirty && !tyDirty && !grDirty && !smDirty && !m524Dirty && !matDirty) {
+        !chDirty && !tyDirty && !grDirty && !smDirty && !m524Dirty && !matDirty && !sfDirty) {
       if (msg) { msg.className = ''; msg.textContent = 'No changes.'; }
       setTimeout(function() { if (msg) msg.textContent = ''; }, 2000);
       return;
     }
 
+    if (sf && sf.error) { fail(sf.error); return; }
     if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
     if (msg) { msg.className = ''; msg.textContent = ''; }
 
@@ -31531,7 +31711,7 @@ window.openContactDetail = async function(contactId) {
          one audit line. Clearing everything deletes the field, so the record
          reads exactly like one that was never marked (the add form writes these
          only when non-empty). No Cloud Function watches these fields. */
-      if (m524Dirty || matDirty) {
+      if (m524Dirty || matDirty || sfDirty) {
         var _rUpd = {
           updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
           lastEditedAt: firebase.firestore.FieldValue.serverTimestamp(),
@@ -31551,6 +31731,10 @@ window.openContactDetail = async function(contactId) {
           _rUpd.materialsOther = newMat.other.length ? newMat.other : _fvDel;
           _rLog.push('Materials: ' + (window._ixMaterialsText(_wasMat.md, _wasMat.mo).replace(/\n/g, ', ') || '(none)') + ' → ' +
                      (window._ixMaterialsText(newMat.counts, newMat.other).replace(/\n/g, ', ') || '(none)'));
+        }
+        if (sfDirty) {
+          _rUpd.screeningFollowUp = sf.value ? sf.value : _fvDel;
+          _rLog.push('Screening follow-up: ' + (window._sfText((window._ixViewSf || {}).saved) || '(none)') + ' → ' + (window._sfText(sf.value) || '(none)'));
         }
         await db.collection('interactions').doc(_ixViewDocId).update(_rUpd);
         if (window.auditLog) window.auditLog('Edited interaction', (data.contactName || 'No contact') + ' -- ' + _rLog.join('; ') + ' [' + _ixViewDocId + ']');
@@ -31778,6 +31962,7 @@ window.openContactDetail = async function(contactId) {
                '<div id="ixMaterialsPicker" style="display:none;margin-top:8px;"><div id="ixMaterialsList"></div></div>' : '');
     h += row('Case advocacy', isAdv ? 'Yes' : 'No');
     h += row('Screening', d.screening === true ? 'Yes' : 'No');
+    h += '<div id="ixSfRow" data-can="' + (canEdit ? '1' : '0') + '"></div>';   // Screening follow-up, filled after the contact read
     if (window._ixIsTypedMeetingCh && window._ixIsTypedMeetingCh(d.channel)) {
       var mtl = window._ixMeetingTypeLabel ? window._ixMeetingTypeLabel(d.meetingType) : '';
       h += row('Meeting type', mtl ? rsEscape(mtl) : miss('Not recorded'));
@@ -68406,9 +68591,12 @@ window.prExportCsv = function() {
         var e = num('kom_ote_' + m.month), dx = num('kom_otd_' + m.month);
         if (e === undefined && dx === undefined) continue;
         if (e === m.otEdu && dx === m.otDx) continue;
-        await db.collection('komMonthlyReports').doc(m.month).set({ month: m.month, otitisEducation: e, otitisDiagnosed: dx,
+        /* Blank, or the same as the ticks, goes back to counting the ticks. The old
+           otitisEducation field (typed before 2026-12-30) is no longer read. */
+        var _eTyped = (e == null || e === m.eduAuto) ? null : e;
+        await db.collection('komMonthlyReports').doc(m.month).set({ month: m.month, otitisEducationTyped: _eTyped, otitisDiagnosed: dx,
           updatedAt: firebase.firestore.FieldValue.serverTimestamp(), updatedByUid: uid, updatedByName: who }, { merge: true });
-        m.otEdu = e; m.otDx = dx; n++;
+        m.otEdu = _eTyped == null ? m.eduAuto : _eTyped; m.otDx = dx; n++;
       }
       if (typeof auditLog === 'function' && n) auditLog('Saved KOM Otitis Media counts', n + ' month' + (n === 1 ? '' : 's'));
       if (note) { note.style.color = '#15803D'; note.textContent = n ? 'Saved ' + n + ' month' + (n === 1 ? '' : 's') + '.' : 'Nothing changed.'; }
@@ -68749,8 +68937,10 @@ window.prExportCsv = function() {
          screening that month that did not pass. Connected to services = an abnormal
          child whose family has a case (advocacy or management). Referred for medical
          evaluation = every abnormal child (the results letter refers them on).
-         Otitis Media education and diagnosis are recorded nowhere, so they are
-         typed in per month. The Lions switch applies. */
+         Otitis Media education = children who did not pass hearing whose parent
+         consultant ticked Received education, in the month the child was screened,
+         each child once (Daniel 2026-12-30); a typed number wins. The provider
+         diagnosis is recorded nowhere, so it is typed in. The Lions switch applies. */
       var _caseContacts = {};
       try {
         var _cq = await db.collection('interactions').where('workflowStep', '==', 'caseAdvocacy').get();
@@ -68783,6 +68973,26 @@ window.prExportCsv = function() {
       });
       var _allManual = {};
       try { var _mq = await db.collection('komMonthlyReports').get(); _mq.forEach(function (md) { _allManual[md.id] = md.data() || {}; }); } catch (_) {}
+      /* Screening follow-up ticks. Each goes to the child's screening that did not
+         pass: the latest one up to the month of the conversation, else the first
+         one after it (a record can be dated before the results were entered). */
+      try {
+        var _sfSnaps = await Promise.all([db.collection('interactions').where('screeningFollowUp.education', '==', true).get(),
+          db.collection('interactions').where('screeningFollowUp.medicalEval', '==', true).get()]);
+        var _sfPut = function (x, flag, badFlag) {
+          var cm = '9999-99';
+          try { cm = new Date(x.createdAt.toMillis() - 10 * 3600e3).toISOString().slice(0, 7); } catch (_) {}
+          (((x.screeningFollowUp || {}).kids) || []).forEach(function (kd) {
+            var key = x.contactId + '|' + String((kd && kd.key) || '');
+            var hit = Object.keys(_mon).sort().filter(function (k) { return _mon[k][key] && _mon[k][key][badFlag]; });
+            if (!hit.length) return;
+            var before = hit.filter(function (k) { return k <= cm; });
+            _mon[before.length ? before[before.length - 1] : hit[0]][key][flag] = true;
+          });
+        };
+        _sfSnaps[0].forEach(function (q) { var x = q.data() || {}; if (x.contactId && x.status !== 'Archived') _sfPut(x, 'edu', 'hbad'); });
+        _sfSnaps[1].forEach(function (q) { var x = q.data() || {}; if (x.contactId && x.status !== 'Archived') _sfPut(x, 'med', 'bad'); });
+      } catch (e) { console.warn('KOM screening follow-up read failed:', e.message); }
       var monthSummary = _komMonthList().map(function (k) {
         var kids = Object.keys(_mon[k]).map(function (x) { return _mon[k][x]; });
         var badKids = kids.filter(function (x) { return x.bad; });
@@ -68790,7 +69000,8 @@ window.prExportCsv = function() {
         return { month: k, total: kids.length, nh: kids.filter(function (x) { return x.nh; }).length,
           abnormal: badKids.length, abnormalHearing: kids.filter(function (x) { return x.hbad; }).length, abnormalNH: badKids.filter(function (x) { return x.nh; }).length,
           connected: badKids.filter(function (x) { return _caseContacts[x.cid]; }).length,
-          otEdu: (typeof mm.otitisEducation === 'number') ? mm.otitisEducation : null,
+          eduAuto: kids.filter(function (x) { return x.edu; }).length, medTalked: badKids.filter(function (x) { return x.med; }).length,
+          otEdu: (typeof mm.otitisEducationTyped === 'number') ? mm.otitisEducationTyped : kids.filter(function (x) { return x.edu; }).length,
           otDx: (typeof mm.otitisDiagnosed === 'number') ? mm.otitisDiagnosed : null };
       });
       /* Monthly report tab, Rosie's template (Daniel 2026-12-04): each performance
@@ -69094,7 +69305,7 @@ window.prExportCsv = function() {
       };
       html += '<div style="' + card + '">'
         + '<div style="font-weight:700;font-size:.95rem;margin-bottom:4px;">Screening summary, month by month</div>'
-        + '<div style="font-size:.8rem;color:var(--text-soft);margin-bottom:12px;">Children, not screenings: a child screened twice in a month counts once. Abnormal = a hearing' + (d.visionOn === false ? '' : ' or vision') + ' screening that did not pass' + (d.visionOn === false ? ' (vision screenings switched off on the Monthly report tab)' : '') + '. Connected to services = an abnormal child whose family has a case. Referred for medical evaluation = every abnormal child. The two white boxes are typed in: nothing records Otitis Media education or a provider diagnosis. ' + (d.lionsOn ? 'Lions Club screenings are included.' : 'Lions screenings are not included.') + '</div>'
+        + '<div style="font-size:.8rem;color:var(--text-soft);margin-bottom:12px;">Children, not screenings: a child screened twice in a month counts once. Abnormal = a hearing' + (d.visionOn === false ? '' : ' or vision') + ' screening that did not pass' + (d.visionOn === false ? ' (vision screenings switched off on the Monthly report tab)' : '') + '. Connected to services = an abnormal child whose family has a case. Referred for medical evaluation = every abnormal child; the small number is how many of them staff talked with the family about. Received education = children who did not pass hearing whose interaction has Received education ticked, in the month they were screened. You can type a different number; clear it to go back to the ticks. The provider diagnosis is typed in. ' + (d.lionsOn ? 'Lions Club screenings are included.' : 'Lions screenings are not included.') + '</div>'
         + '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;min-width:880px;"><thead><tr>'
         + '<th style="' + th + '">MONTH 2026-2027</th>'
         + ['TOTAL CHILDREN SCREENED', 'Native Hawaiian', 'Non-Native Hawaiian', 'Abnormal Screening', 'Abnormal Native Hawaiian', 'Normal NH Screening', 'Connected to Services', 'Received Education on Otitis Media', 'Referred for Medical Evaluation', 'If known, Was he/she diagnosed with Otitis Media by Provider?'].map(function (h) { return '<th style="' + thS + '">' + h + '</th>'; }).join('')
@@ -69112,8 +69323,8 @@ window.prExportCsv = function() {
           + '<td style="' + tdR + '">' + f(m.total) + '</td><td style="' + tdR + '">' + f(m.nh) + '</td><td style="' + tdR + '">' + f(non) + '</td>'
           + '<td style="' + tdR + '">' + f(m.abnormal) + '</td><td style="' + tdR + '">' + f(m.abnormalNH) + '</td><td style="' + tdR + '">' + f(normNH) + '</td>'
           + '<td style="' + tdR + '">' + f(m.connected) + '</td>'
-          + '<td style="' + tdR + '">' + cellIn('kom_ote_' + m.month, m.otEdu, future) + '</td>'
-          + '<td style="' + tdR + '">' + f(m.abnormal) + '</td>'
+          + '<td style="' + tdR + '">' + cellIn('kom_ote_' + m.month, m.otEdu, future) + (!future && m.otEdu !== m.eduAuto ? '<div style="font-size:.72rem;color:var(--text-soft);">typed; ticks say ' + _pbFmt(m.eduAuto) + '</div>' : '') + '</td>'
+          + '<td style="' + tdR + '">' + f(m.abnormal) + (!future && m.abnormal ? '<div style="font-size:.72rem;color:var(--text-soft);white-space:nowrap;">talked with ' + _pbFmt(m.medTalked) + '</div>' : '') + '</td>'
           + '<td style="' + tdR + '">' + cellIn('kom_otd_' + m.month, m.otDx, future) + '</td>'
           + '</tr>';
       });
