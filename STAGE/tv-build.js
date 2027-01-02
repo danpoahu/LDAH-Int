@@ -68,7 +68,7 @@ function agenda(raw, from, to, sessionsOf) {
       const sum = Object.entries(ev.sessionSummaries || {}).filter(([k]) => same(k)).map(([, v]) => v)[0] || (ev._recurring ? {} : ev.summary || {});
       const uid = sum.presenterUid || staffName[String(sum.presenter || "").trim().toLowerCase()] || "";
       let seats = null;
-      if (ev.eventType === "connect_gen") seats = { taken: (ev._sessionKeys || []).filter(same).length, of: 3 };
+      if (ev.eventType === "connect_gen") seats = { taken: (ev._sessionKeys || []).filter(same).length, of: 3, closed: (ev.closedSessions || []).some(same) };
       rows.push({ date: s.dateKey, start: hhmm(s.startTime), end: hhmm(s.endTime), title: clip(ev.title, 60), where: clip(/virtual|zoom/i.test(loc) ? "Zoom" : loc.split(",")[0].replace(/^o['ʻ‘’]?ahu$/i, "Oʻahu"), 40), who: [], seats, _uids: uid ? [uid] : [] });
     }
   }
